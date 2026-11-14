@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+// مدل‌های پایه برنامه؛ مقدارهای union اجازه ورود tab یا نوع پرونده نامعتبر را نمی‌دهند.
 type Tab = "buyers" | "sellers" | "backup";
 type Kind = "buyers" | "sellers";
 type IconName =
@@ -46,6 +47,7 @@ type FormState = {
   followUps: number;
 };
 
+// داده نمونه فقط زمانی استفاده می‌شود که هنوز چیزی در localStorage ذخیره نشده باشد.
 const initialRecords: FileRecord[] = [
   {
     id: 1,
@@ -115,9 +117,14 @@ const emptyForm: FormState = {
   followUps: 0,
 };
 
+// تمام اعداد قابل مشاهده را بدون تغییر مقدار محاسباتی، به رقم فارسی تبدیل می‌کند.
 const faDigits = (value: number | string) =>
   String(value).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
 
+/**
+ * مجموعه آیکن داخلی پروژه.
+ * نگه‌داشتن SVGها در این کامپوننت، نیاز به کتابخانه آیکن خارجی را حذف می‌کند.
+ */
 function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, React.ReactNode> = {
     users: (
@@ -234,6 +241,7 @@ function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
   );
 }
 
+// navigation پایین فقط tab فعال را به App گزارش می‌دهد و router جداگانه‌ای ندارد.
 function Nav({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
   const items: { key: Tab; label: string; icon: IconName }[] = [
     { key: "buyers", label: "خریداران", icon: "users" },
@@ -256,6 +264,10 @@ function Nav({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
   );
 }
 
+/**
+ * نمایش یک پرونده در فهرست.
+ * menuOpen یک state صرفاً بصری است؛ تغییر پیگیری از طریق callback در App ذخیره می‌شود.
+ */
 function FileCard({
   record,
   onEdit,
@@ -362,6 +374,10 @@ function FileCard({
   );
 }
 
+/**
+ * صفحه مشترک خریدار و فروشنده.
+ * جستجو و فیلتر روی records ورودی انجام می‌شود تا داده اصلی دست‌نخورده بماند.
+ */
 function ListScreen({
   kind,
   records,
@@ -383,12 +399,14 @@ function ListScreen({
   const [filter, setFilter] = useState("همه");
   const [banner, setBanner] = useState(true);
   const [loading, setLoading] = useState(true);
+  // اسکلت کوتاه، تغییر صفحه را نرم‌تر می‌کند و داده واقعی را با تأخیر بسیار کم نشان می‌دهد.
   useEffect(() => {
     setLoading(true);
     const timer = window.setTimeout(() => setLoading(false), 320);
     return () => window.clearTimeout(timer);
   }, [kind]);
   const filters = ["همه", "فرم پر نشده", "انتقال نیافته به کانال", "بدون پیگیری"];
+  // useMemo فقط هنگام تغییر داده، جستجو یا فیلتر، فهرست قابل نمایش را دوباره می‌سازد.
   const visible = useMemo(
     () =>
       records.filter((record) => {
@@ -511,6 +529,7 @@ function ListScreen({
   );
 }
 
+// کنترل وضعیت بدون state داخلی؛ منبع حقیقت همیشه FormState والد است.
 function Toggle({
   checked,
   onChange,
@@ -530,6 +549,10 @@ function Toggle({
   );
 }
 
+/**
+ * فرم تمام‌صفحه افزودن و ویرایش.
+ * وجود record حالت ویرایش و null بودن آن حالت ساخت پرونده جدید را مشخص می‌کند.
+ */
 function FileSheet({
   kind,
   record,
@@ -558,10 +581,12 @@ function FileSheet({
   );
   const [submitted, setSubmitted] = useState(false);
   const customerRef = useRef<HTMLInputElement>(null);
+  // helper عمومی برای تغییر یک فیلد بدون mutate کردن object فرم.
   const update = (key: keyof FormState, value: FormState[keyof FormState]) =>
     setForm((previous) => ({ ...previous, [key]: value }));
   const submit = () => {
     setSubmitted(true);
+    // نام مشتری تنها فیلد اجباری فعلی است؛ در خطا focus به همان input برمی‌گردد.
     if (!form.customer.trim()) {
       customerRef.current?.focus();
       return;
@@ -730,6 +755,10 @@ function FileSheet({
   );
 }
 
+/**
+ * صفحه مدیریت پشتیبان.
+ * انتخاب فایل واقعی است، اما parse و export CSV در نسخه فعلی فقط شبیه‌سازی رابط است.
+ */
 function BackupScreen({ onToast }: { onToast: (text: string) => void }) {
   const [importDialog, setImportDialog] = useState<Kind | null>(null);
   const [pendingImport, setPendingImport] = useState<Kind>("buyers");
@@ -833,6 +862,7 @@ function BackupScreen({ onToast }: { onToast: (text: string) => void }) {
   );
 }
 
+// دیالوگ عمومی برای عملیات‌هایی که به تأیید صریح کاربر نیاز دارند.
 function ConfirmDialog({
   title,
   body,
@@ -869,7 +899,12 @@ function ConfirmDialog({
   );
 }
 
+/**
+ * ریشه و هماهنگ‌کننده برنامه.
+ * این کامپوننت مالک رکوردها، tab، modalها و پیام‌های سراسری است.
+ */
 export default function App() {
+  // مقدار اولیه ابتدا از مرورگر خوانده می‌شود و در نبود آن داده نمونه نمایش داده می‌شود.
   const [tab, setTab] = useState<Tab>("buyers");
   const [records, setRecords] = useState<FileRecord[]>(() => {
     try {
@@ -884,6 +919,7 @@ export default function App() {
   const [deleteTarget, setDeleteTarget] = useState<FileRecord | null>(null);
   const [toast, setToast] = useState("");
 
+  // هر تغییر records را persist می‌کند؛ خطای private mode به هشدار داخل UI تبدیل می‌شود.
   useEffect(() => {
     try {
       localStorage.setItem("car-files", JSON.stringify(records));
@@ -891,6 +927,7 @@ export default function App() {
       setStorageUnavailable(true);
     }
   }, [records]);
+  // toast بعد از زمان کوتاه خودکار بسته می‌شود و timer هنگام unmount پاک خواهد شد.
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 2500);
@@ -898,6 +935,7 @@ export default function App() {
   }, [toast]);
 
   const showToast = (text: string) => setToast(text);
+  // یک مسیر مشترک برای create و update؛ تشخیص حالت با sheet.record انجام می‌شود.
   const saveRecord = (form: FormState) => {
     if (!sheet) return;
     if (sheet.record) {
@@ -924,6 +962,7 @@ export default function App() {
     setSheet(null);
     showToast("ذخیره شد");
   };
+  // حذف immutable با filter انجام می‌شود تا React تغییر state را درست تشخیص دهد.
   const removeRecord = (record: FileRecord) => {
     setRecords((items) => items.filter((item) => item.id !== record.id));
     setDeleteTarget(null);
@@ -931,6 +970,7 @@ export default function App() {
     showToast("حذف شد");
   };
 
+  // backup نوع پرونده ندارد؛ در دو tab دیگر نوع فعال از نام tab به دست می‌آید.
   const activeKind = tab === "sellers" ? "sellers" : "buyers";
   return (
     <div className="app-shell" dir="rtl">

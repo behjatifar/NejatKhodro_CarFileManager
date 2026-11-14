@@ -1,6 +1,7 @@
 @import url("https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap");
 @import "tailwindcss";
 
+/* Design tokens: برای تغییر تم، رنگ یا شعاع ابتدا این متغیرها را ویرایش کنید. */
 :root {
   --primary: #095f73;
   --primary-dark: #074c5d;
@@ -22,6 +23,7 @@
   font-synthesis: none;
 }
 
+/* پیش‌فرض‌های سراسری داخل base layer می‌مانند تا utilityهای Tailwind قابل override باشند. */
 @layer base {
   body {
     min-width: 320px;
@@ -49,6 +51,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* قاب اصلی: روی دسکتاپ برنامه را مانند یک اپ موبایل در ستون مرکزی نگه می‌دارد. */
 .app-shell {
   position: relative;
   min-height: 100dvh;
@@ -91,6 +94,7 @@
   background: var(--primary-soft);
 }
 
+/* جستجو و فیلترهای افقی فهرست */
 .search-box {
   height: 52px;
   display: flex;
@@ -162,6 +166,7 @@
 .chip svg {
   transform: rotate(90deg);
 }
+/* هشدار پشتیبان‌گیری قدیمی */
 .backup-banner {
   position: relative;
   display: grid;
@@ -209,6 +214,7 @@
   display: grid;
   gap: 12px;
 }
+/* placeholder کوتاه پیش از نمایش رکوردها */
 .skeleton-card {
   min-height: 222px;
   padding: 18px 15px;
@@ -251,6 +257,7 @@
     background-position: -200% 0;
   }
 }
+/* کارت پرونده و کنترل‌های داخل آن */
 .file-card {
   position: relative;
   overflow: visible;
@@ -433,6 +440,7 @@
   font-size: 16px;
 }
 
+/* اکشن اصلی و navigation ثابت پایین صفحه */
 .fab {
   position: fixed;
   z-index: 40;
@@ -493,6 +501,7 @@
   font-weight: 700;
 }
 
+/* حالت‌های خالی و دکمه‌های مشترک */
 .empty-state {
   min-height: 360px;
   display: flex;
@@ -552,6 +561,7 @@
   background: var(--primary-soft);
 }
 
+/* sheet تمام‌صفحه فرم افزودن/ویرایش */
 .sheet-layer {
   position: fixed;
   z-index: 100;
@@ -790,6 +800,7 @@
   box-shadow: 0 -6px 18px rgba(31, 55, 60, 0.06);
 }
 
+/* صفحه پشتیبان‌گیری */
 .backup-page {
   padding-top: 22px;
 }
@@ -899,6 +910,7 @@
   font-size: 12px;
 }
 
+/* لایه‌های بازخورد: dialog، toast و خطای storage */
 .dialog-layer {
   position: fixed;
   z-index: 200;
@@ -1021,6 +1033,7 @@
   line-height: 1.6;
 }
 
+/* نمایش دسکتاپ: همان ستون موبایل با عرض محدود و فاصله از لبه صفحه */
 @media (min-width: 600px) {
   .app-shell {
     margin-top: 18px;
@@ -1050,6 +1063,7 @@
   }
 }
 
+/* فشرده‌سازی کنترل‌شده برای موبایل‌های باریک‌تر از طرح پایه */
 @media (max-width: 370px) {
   .page {
     padding-inline: 12px;
@@ -1075,6 +1089,7 @@
   }
 }
 
+/* رعایت تنظیم دسترس‌پذیری سیستم برای کاهش حرکت */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
