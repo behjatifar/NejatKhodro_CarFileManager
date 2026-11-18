@@ -1,11 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import carsData from "./data/cars.json";
+import { CLOSE_REASON_LABELS, STATUS_FIELDS, STATUS_LABELS } from "./config/fields";
+import { useFiles } from "./hooks/useFiles";
+import { filterRecords, getStatusSummary, normalizeRecordDate } from "./lib/filters";
+import {
+  formatBillionInput,
+  formatMoney,
+  formatRange,
+  isBillionInputValid,
+  parseBillionInput,
+} from "./lib/money";
+import { formatNumericLabel, normalizeText, toLatinDigits, toPersianDigits } from "./lib/normalize";
+import { applyForm, createEmptyForm, createRecord } from "./lib/records";
+import { buildShareText } from "./lib/shareText";
+import type {
+  Calendar,
+  CarEntry,
+  CloseReason,
+  FileRecord,
+  FormState,
+  Kind,
+  SearchBy,
+} from "./types/file";
 
-type Kind = "buyers" | "sellers" | "vip";
 type Screen = Kind | "settings";
-type SearchBy = "customer" | "car" | "price" | "date";
-type Calendar = "jalali" | "gregorian";
-type FileStatus = "active" | "closed";
-type CloseReason = "contract" | "cancelled" | "unresponsive";
+type StatusKey =
+  | "storyContentCreated"
+  | "formFilled"
+  | "transferredToFilesChannel"
+  | "purchaseConsultation"
+  | "divarAd";
+type ToastState = { text: string; tone: "ok" | "error" };
+type FormErrors = Partial<Record<"customer" | "phone" | "years" | "budget" | "salePrice", string>>;
 type IconName =
   | "users"
   | "tag"
@@ -31,234 +57,149 @@ type IconName =
   | "phone"
   | "calendar";
 
-type FileRecord = {
-  id: number;
-  kind: Kind;
-  customer: string;
-  phone: string;
-  date: string;
-  requestCar: string;
-  saleCar: string;
-  calendar: Calendar;
-  yearFrom: number | null;
-  yearTo: number | null;
-  saleYear: number | null;
-  mileage: number | null;
-  color: string;
-  budgetFrom: number | null;
-  budgetTo: number | null;
-  salePriceFrom: number | null;
-  salePriceTo: number | null;
-  inspection: string;
-  owner: string;
-  source: string;
-  statuses: boolean[];
-  followUps: number;
-  notes: string;
-  fileStatus: FileStatus;
-  closeReason?: CloseReason;
-  commission?: number | null;
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const cars = carsData as CarEntry[];
+
+const KIND_NOUN: Record<Kind, string> = { buyers: "خریدار", sellers: "فروشنده", vip: "VIP" };
+
+const TOGGLE_LABELS: Record<StatusKey, string> = {
+  storyContentCreated: "تولید محتوای استوری",
+  formFilled: "پرشدن فرم",
+  transferredToFilesChannel: "انتقال به کانال فایل‌ها",
+  purchaseConsultation: "مشاوره خرید",
+  divarAd: "آگهی دیوار",
 };
 
-type FormState = Omit<FileRecord, "id" | "kind" | "date">;
-
-const cars = [
-  {
-    brand: "ایران خودرو",
-    models: ["پژو ۲۰۶ تیپ ۵", "پژو ۲۰۷ اتوماتیک", "دنا پلاس توربو", "تارا اتوماتیک", "سمند LX"],
-  },
-  { brand: "سایپا", models: ["تیبا ۲", "شاهین G", "کوییک R", "ساینا S", "پراید ۱۳۱"] },
-  { brand: "کیا", models: ["کیا سراتو ۱۴۰۱", "کیا اسپورتیج", "کیا اپتیما"] },
-  { brand: "هیوندای", models: ["هیوندای النترا", "هیوندای سانتافه", "هیوندای توسان"] },
-  { brand: "تویوتا", models: ["تویوتا کمری", "تویوتا کرولا"] },
-  { brand: "چری", models: ["فونیکس تیگو ۸ پرو", "آریزو ۶ پرو"] },
-];
-
-const emptyForm: FormState = {
-  customer: "",
-  phone: "",
-  requestCar: "",
-  saleCar: "",
-  calendar: "jalali",
-  yearFrom: null,
-  yearTo: null,
-  saleYear: null,
-  mileage: null,
-  color: "",
-  budgetFrom: null,
-  budgetTo: null,
-  salePriceFrom: null,
-  salePriceTo: null,
-  inspection: "",
-  owner: "",
-  source: "",
-  statuses: [false, false, false, false, false],
-  followUps: 0,
-  notes: "",
-  fileStatus: "active",
-  commission: null,
+const STATUS_ICONS: Record<StatusKey, IconName> = {
+  storyContentCreated: "story",
+  formFilled: "form",
+  transferredToFilesChannel: "channel",
+  purchaseConsultation: "chat",
+  divarAd: "wall",
 };
 
-const initialRecords: FileRecord[] = [
-  {
-    id: 1,
-    kind: "buyers",
-    customer: "علی رضایی",
-    phone: "۰۹۱۲۱۲۳۴۵۶۷",
-    date: "۲۳ آبان ۱۴۰۵",
-    requestCar: "پژو ۲۰۶ تیپ ۵",
-    saleCar: "",
-    calendar: "jalali",
-    yearFrom: 1398,
-    yearTo: 1402,
-    saleYear: null,
-    mileage: null,
-    color: "",
-    budgetFrom: 3000,
-    budgetTo: 4500,
-    salePriceFrom: null,
-    salePriceTo: null,
-    inspection: "",
-    owner: "احمدی",
-    source: "دیوار",
-    statuses: [true, true, true, false, false],
-    followUps: 3,
-    notes: "خودروی بدون رنگ ترجیح داده می‌شود.",
-    fileStatus: "active",
-  },
-  {
-    id: 2,
-    kind: "buyers",
-    customer: "مریم حسینی",
-    phone: "۰۹۱۹۸۷۶۵۴۳۲",
-    date: "۲۲ آبان ۱۴۰۵",
-    requestCar: "کیا سراتو ۱۴۰۱",
-    saleCar: "",
-    calendar: "jalali",
-    yearFrom: 1400,
-    yearTo: 1403,
-    saleYear: null,
-    mileage: null,
-    color: "",
-    budgetFrom: 6000,
-    budgetTo: 7500,
-    salePriceFrom: null,
-    salePriceTo: null,
-    inspection: "",
-    owner: "موسوی",
-    source: "اینستاگرام",
-    statuses: [true, true, true, true, false],
-    followUps: 1,
-    notes: "",
-    fileStatus: "closed",
-    closeReason: "contract",
-    commission: 45,
-  },
-  {
-    id: 3,
-    kind: "sellers",
-    customer: "محمد کریمی",
-    phone: "۰۹۱۲۴۴۴۳۳۲۲",
-    date: "۲۱ آبان ۱۴۰۵",
-    requestCar: "",
-    saleCar: "تیبا ۲",
-    calendar: "jalali",
-    yearFrom: null,
-    yearTo: null,
-    saleYear: 1399,
-    mileage: 78000,
-    color: "سفید",
-    budgetFrom: null,
-    budgetTo: null,
-    salePriceFrom: 480,
-    salePriceTo: 520,
-    inspection: "یک لکه رنگ",
-    owner: "احمدی",
-    source: "معرفی",
-    statuses: [true, false, false, true, false],
-    followUps: 2,
-    notes: "",
-    fileStatus: "active",
-  },
-  {
-    id: 4,
-    kind: "vip",
-    customer: "مریم حسینی",
-    phone: "۰۹۱۲۵۵۵۶۶۷۷",
-    date: "۲۰ آبان ۱۴۰۵",
-    requestCar: "تویوتا کمری",
-    saleCar: "کیا سراتو ۱۴۰۱",
-    calendar: "jalali",
-    yearFrom: 1400,
-    yearTo: 1403,
-    saleYear: 1401,
-    mileage: 32000,
-    color: "مشکی",
-    budgetFrom: 8000,
-    budgetTo: 10000,
-    salePriceFrom: 6500,
-    salePriceTo: 7000,
-    inspection: "بدون رنگ",
-    owner: "موسوی",
-    source: "اینستاگرام",
-    statuses: [true, true, true, true, true],
-    followUps: 4,
-    notes: "تعویض هم‌زمان خودرو",
-    fileStatus: "active",
-  },
+const FILTERS = [
+  "همه",
+  "تولید محتوا نشده",
+  "انتقال نیافته به کانال",
+  "بدون پیگیری",
+  "در حال پیگیری",
+  "خاتمه یافته",
 ];
 
-const faDigits = (value: number | string) =>
-  String(value).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
+const SEARCH_OPTIONS: { value: SearchBy; label: string; placeholder: string }[] = [
+  { value: "customer", label: "نام مشتری", placeholder: "نام مشتری را جستجو کنید..." },
+  { value: "car", label: "نام ماشین", placeholder: "نام ماشین را جستجو کنید..." },
+  { value: "price", label: "قیمت", placeholder: "قیمت به میلیارد تومان، مثلاً ۲٫۵..." },
+  { value: "date", label: "تاریخ", placeholder: "مثلاً ۱۴۰۵/۰۸ یا ۱۴۰۵/۰۸/۲۳..." },
+];
 
-const latinDigits = (value: string) =>
-  value.replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)));
+// ---------------------------------------------------------------------------
+// Helpers (pure; to be moved into lib/ by the refactor step)
+// ---------------------------------------------------------------------------
 
-const numberValue = (value: string) => {
-  const parsed = Number(latinDigits(value).replace(/[^\d]/g, ""));
+/** Status toggles that apply to a kind, in display order. */
+const statusKeys = (kind: Kind) => STATUS_FIELDS[kind] as StatusKey[];
+
+/** Positive integer from free text (Persian/latin digits, separators ignored); null when empty or 0. */
+const parseIntegerInput = (value: string): number | null => {
+  const parsed = Number(toLatinDigits(value).replace(/[^\d]/g, ""));
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 };
 
-const inputNumber = (value: number | null) =>
-  value ? faDigits(value.toLocaleString("en-US")) : "";
+const inputNumber = (value: number | null) => (value ? formatNumericLabel(value) : "");
 
-const formatMoney = (value: number | null) => {
-  if (!value) return "";
-  if (value >= 1000) {
-    const billions = value / 1000;
-    const text = Number.isInteger(billions)
-      ? String(billions)
-      : billions.toFixed(1).replace(".0", "");
-    return `${faDigits(text)} میلیارد تومان`;
-  }
-  return `${faDigits(value.toLocaleString("en-US"))} میلیون تومان`;
+/** Converts typed phone numbers to the 09xxxxxxxxx form (handles Persian digits, +98, spaces). */
+const normalizePhone = (value: string): string => {
+  let phone = toLatinDigits(value).replace(/[\s\-()]/g, "");
+  if (phone.startsWith("+98")) phone = `0${phone.slice(3)}`;
+  else if (phone.startsWith("0098")) phone = `0${phone.slice(4)}`;
+  else if (/^98\d{10}$/.test(phone)) phone = `0${phone.slice(2)}`;
+  else if (/^9\d{9}$/.test(phone)) phone = `0${phone}`;
+  return phone;
 };
 
-const formatRange = (from: number | null, to: number | null) => {
-  if (!from && !to) return "";
-  if (from && to) {
-    if (from >= 1000 && to >= 1000) {
-      const first = Number.isInteger(from / 1000) ? from / 1000 : (from / 1000).toFixed(1);
-      const second = Number.isInteger(to / 1000) ? to / 1000 : (to / 1000).toFixed(1);
-      return `${faDigits(first)} تا ${faDigits(second)} میلیارد تومان`;
+/** Form validation shared by all three kinds; messages are shown after the first save attempt. */
+function validateForm(kind: Kind, form: FormState): FormErrors {
+  const errors: FormErrors = {};
+  if (!form.customer.trim()) errors.customer = "نام مشتری الزامی است";
+  if (form.phone.trim() && !/^09\d{9}$/.test(normalizePhone(form.phone))) {
+    errors.phone = "شماره موبایل معتبر نیست (مثلاً ۰۹۱۲۱۲۳۴۵۶۷)";
+  }
+  if (kind !== "sellers") {
+    if (form.yearFrom !== null && form.yearTo !== null && form.yearFrom > form.yearTo) {
+      errors.years = "«از سال» نباید بزرگ‌تر از «تا سال» باشد";
     }
-    return `${faDigits(from.toLocaleString("en-US"))} تا ${faDigits(to.toLocaleString("en-US"))} میلیون تومان`;
+    if (form.budgetFrom !== null && form.budgetTo !== null && form.budgetFrom > form.budgetTo) {
+      errors.budget = "حداقل بودجه نباید از حداکثر بیشتر باشد";
+    }
   }
-  return formatMoney(from || to);
-};
+  if (kind !== "buyers") {
+    if (
+      form.salePriceFrom !== null &&
+      form.salePriceTo !== null &&
+      form.salePriceFrom > form.salePriceTo
+    ) {
+      errors.salePrice = "کف قیمت نباید از سقف قیمت بیشتر باشد";
+    }
+  }
+  return errors;
+}
 
-const statusLabels = (kind: Kind) =>
-  kind === "buyers"
-    ? ["استوری", "فرم", "کانال", "مشاوره"]
-    : kind === "sellers"
-      ? ["استوری", "فرم", "کانال", "دیوار"]
-      : ["استوری", "فرم", "کانال", "مشاوره", "دیوار"];
+/** Strips identity and timestamps from a stored record to get editable form values. */
+function recordToForm(record: FileRecord): FormState {
+  const { id, kind, createdAt, updatedAt, ...form } = record;
+  void id;
+  void kind;
+  void createdAt;
+  void updatedAt;
+  return form;
+}
 
-const closeReasonLabel = (record: FileRecord) => {
-  if (record.closeReason === "contract") return "قرارداد بسته شد";
-  if (record.closeReason === "cancelled") return "کنسل کرد";
-  return "پاسخگو نبود";
-};
+/**
+ * Copies text to the clipboard. Falls back to a hidden textarea because the async clipboard API
+ * is unavailable on some mobile browsers/contexts. Returns false when both paths fail.
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to the legacy path */
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** One flat option per car model: stored/displayed as "brand model" (e.g. «سمند LX»). */
+type CarOption = { brand: string; model: string; full: string; haystack: string };
+
+const carOptions: CarOption[] = cars.flatMap((entry) =>
+  entry.models.map((model) => ({
+    brand: entry.brand,
+    model,
+    full: `${entry.brand} ${model}`,
+    haystack: normalizeText(`${entry.brand} ${entry.brandEn} ${model}`),
+  })),
+);
 
 function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -428,14 +369,11 @@ function FileCard({
   onFollowUp: (delta: number) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const labels = statusLabels(record.kind);
-  const icons: IconName[] = ["story", "form", "channel", "chat", "wall"];
-  const done = record.statuses.slice(0, labels.length).filter(Boolean).length;
+  const keys = statusKeys(record.kind);
+  const done = getStatusSummary(record);
   const closed = record.fileStatus === "closed";
-  const price =
-    record.kind === "buyers"
-      ? formatRange(record.budgetFrom, record.budgetTo)
-      : formatRange(record.salePriceFrom, record.salePriceTo);
+  const salePrice = formatRange(record.salePriceFrom, record.salePriceTo);
+  const budget = formatRange(record.budgetFrom, record.budgetTo);
   return (
     <article className={`file-card ${closed ? "closed-card" : ""}`}>
       <div className="card-clickable" onClick={onEdit}>
@@ -472,7 +410,7 @@ function FileCard({
             >
               <Icon name="more" />
             </button>
-            <time>{record.date}</time>
+            <time>{normalizeRecordDate(record.createdAt)}</time>
             {menuOpen && (
               <div className="overflow-menu" onClick={(event) => event.stopPropagation()}>
                 <button
@@ -496,29 +434,43 @@ function FileCard({
             )}
           </div>
         </div>
-        {price && <p className="card-price">{price}</p>}
+        {record.kind === "vip" ? (
+          <>
+            {salePrice && <p className="card-price">فروش: {salePrice}</p>}
+            {budget && <p className="card-price">بودجه: {budget}</p>}
+          </>
+        ) : (
+          (record.kind === "buyers" ? budget : salePrice) && (
+            <p className="card-price">{record.kind === "buyers" ? budget : salePrice}</p>
+          )
+        )}
         <p className="details">
-          مسئول فایل: <b>{record.owner}</b>
+          مسئول فایل: <b>{record.owner || "—"}</b>
           <span />
-          مبدا فایل: <b>{record.source}</b>
+          مبدا فایل: <b>{record.source || "—"}</b>
         </p>
+        {record.city && (
+          <p className="details">
+            شهر: <b>{record.city}</b>
+          </p>
+        )}
         <div className="status-row">
           <div className="badges">
-            {labels.map((label, index) => (
-              <span className={record.statuses[index] ? "badge done" : "badge"} key={label}>
-                <Icon name={record.statuses[index] ? "check" : icons[index]} size={13} />
-                {label}
+            {keys.map((key) => (
+              <span className={record[key] ? "badge done" : "badge"} key={key}>
+                <Icon name={record[key] ? "check" : STATUS_ICONS[key]} size={13} />
+                {STATUS_LABELS[key]}
               </span>
             ))}
           </div>
           <b className="progress">
-            {faDigits(done)} از {faDigits(labels.length)}
+            {toPersianDigits(done)} از {toPersianDigits(keys.length)}
           </b>
         </div>
         {closed && (
           <span className={`closed-badge ${record.closeReason === "contract" ? "contract" : ""}`}>
             <Icon name="check" size={13} />
-            {closeReasonLabel(record)}
+            {record.closeReason ? CLOSE_REASON_LABELS[record.closeReason] : ""}
           </span>
         )}
       </div>
@@ -532,7 +484,7 @@ function FileCard({
           >
             −
           </button>
-          <strong>{faDigits(record.followUps)}</strong>
+          <strong>{toPersianDigits(record.followUps)}</strong>
           <button aria-label="افزایش پیگیری" disabled={closed} onClick={() => onFollowUp(1)}>
             +
           </button>
@@ -542,16 +494,10 @@ function FileCard({
   );
 }
 
-const searchOptions: { value: SearchBy; label: string; placeholder: string }[] = [
-  { value: "customer", label: "نام مشتری", placeholder: "نام مشتری را جستجو کنید..." },
-  { value: "car", label: "نام ماشین", placeholder: "نام ماشین را جستجو کنید..." },
-  { value: "price", label: "قیمت", placeholder: "قیمت به میلیون تومان..." },
-  { value: "date", label: "تاریخ", placeholder: "مثلاً ۲۳ آبان ۱۴۰۵..." },
-];
-
 function ListScreen({
   kind,
   records,
+  loading,
   onSettings,
   onEdit,
   onDelete,
@@ -559,64 +505,22 @@ function ListScreen({
 }: {
   kind: Kind;
   records: FileRecord[];
+  loading: boolean;
   onSettings: () => void;
   onEdit: (record: FileRecord) => void;
   onDelete: (record: FileRecord) => void;
-  onFollowUp: (id: number, delta: number) => void;
+  onFollowUp: (id: string, delta: number) => void;
 }) {
   const [search, setSearch] = useState("");
   const [searchBy, setSearchBy] = useState<SearchBy>("customer");
   const [filter, setFilter] = useState("همه");
-  const [loading, setLoading] = useState(true);
   useEffect(() => {
     setSearch("");
     setFilter("همه");
-    setLoading(true);
-    const timer = window.setTimeout(() => setLoading(false), 260);
-    return () => window.clearTimeout(timer);
   }, [kind]);
-  const filters = [
-    "همه",
-    "تولید محتوا نشده",
-    "انتقال نیافته به کانال",
-    "بدون پیگیری",
-    "در حال پیگیری",
-    "خاتمه یافته",
-  ];
   const visible = useMemo(
-    () =>
-      records.filter((record) => {
-        const query = latinDigits(search.trim()).toLowerCase();
-        let matches = true;
-        if (query) {
-          if (searchBy === "customer") matches = record.customer.toLowerCase().includes(query);
-          if (searchBy === "car")
-            matches = `${record.saleCar} ${record.requestCar}`.toLowerCase().includes(query);
-          if (searchBy === "date") matches = latinDigits(record.date).includes(query);
-          if (searchBy === "price") {
-            const price = Number(query.replace(/[^\d]/g, ""));
-            const ranges = [
-              [record.budgetFrom, record.budgetTo],
-              [record.salePriceFrom, record.salePriceTo],
-            ];
-            matches = ranges.some(
-              ([from, to]) =>
-                !!price &&
-                !!(from || to) &&
-                price >= (from || to || 0) &&
-                price <= (to || from || 0),
-            );
-          }
-        }
-        if (!matches) return false;
-        if (filter === "تولید محتوا نشده") return !record.statuses[0];
-        if (filter === "انتقال نیافته به کانال") return !record.statuses[2];
-        if (filter === "بدون پیگیری") return record.followUps === 0;
-        if (filter === "در حال پیگیری") return record.fileStatus === "active";
-        if (filter === "خاتمه یافته") return record.fileStatus === "closed";
-        return true;
-      }),
-    [records, search, searchBy, filter],
+    () => filterRecords(records, kind, filter, searchBy, search),
+    [records, kind, filter, searchBy, search],
   );
   const title = kind === "buyers" ? "خریداران" : kind === "sellers" ? "فروشندگان" : "پرونده‌های VIP";
   return (
@@ -624,7 +528,7 @@ function ListScreen({
       <header className="page-header">
         <div>
           <h1>{title}</h1>
-          <p>{faDigits(records.length)} پرونده ثبت‌شده</p>
+          <p>{toPersianDigits(records.length)} پرونده ثبت‌شده</p>
         </div>
         <button className="app-mark settings-button" onClick={onSettings} aria-label="تنظیمات">
           <Icon name="settings" />
@@ -639,7 +543,7 @@ function ListScreen({
             setSearch("");
           }}
         >
-          {searchOptions.map((item) => (
+          {SEARCH_OPTIONS.map((item) => (
             <option value={item.value} key={item.value}>
               {item.label}
             </option>
@@ -648,11 +552,11 @@ function ListScreen({
         <label>
           <Icon name="search" size={20} />
           <input
-            type={searchBy === "price" ? "number" : "search"}
-            inputMode={searchBy === "price" ? "numeric" : "search"}
+            type="search"
+            inputMode={searchBy === "price" ? "decimal" : "search"}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={searchOptions.find((item) => item.value === searchBy)?.placeholder}
+            placeholder={SEARCH_OPTIONS.find((item) => item.value === searchBy)?.placeholder}
           />
           {search && (
             <button onClick={() => setSearch("")}>
@@ -663,7 +567,7 @@ function ListScreen({
       </div>
       <div className="filter-wrap">
         <div className="filter-scroll">
-          {filters.map((item) => (
+          {FILTERS.map((item) => (
             <button
               key={item}
               className={filter === item ? "chip active" : "chip"}
@@ -723,14 +627,27 @@ function CarPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const groups = cars
-    .map((group) => ({
-      ...group,
-      models: group.brand.includes(query.trim())
-        ? group.models
-        : group.models.filter((model) => model.includes(query.trim())),
-    }))
-    .filter((group) => group.models.length);
+  // Every search word must appear in "brand brandEn model" (normalized), so «سمند lx» and «206» both work.
+  const groups = useMemo(() => {
+    const tokens = normalizeText(query).split(" ").filter(Boolean);
+    const matched =
+      tokens.length > 0
+        ? carOptions.filter((option) => tokens.every((token) => option.haystack.includes(token)))
+        : carOptions;
+    const byBrand = new Map<string, CarOption[]>();
+    matched.forEach((option) => {
+      const list = byBrand.get(option.brand);
+      if (list) list.push(option);
+      else byBrand.set(option.brand, [option]);
+    });
+    return [...byBrand.entries()];
+  }, [query]);
+  const manual = query.trim();
+  const choose = (car: string) => {
+    onChange(car);
+    setOpen(false);
+    setQuery("");
+  };
   return (
     <>
       <label className="field picker-field">
@@ -765,26 +682,30 @@ function CarPicker({
               />
             </label>
             <div className="car-list">
-              {groups.map((group) => (
-                <section key={group.brand}>
-                  <h3>{group.brand}</h3>
-                  {group.models.map((model) => (
+              {groups.map(([brand, options]) => (
+                <section key={brand}>
+                  <h3>{brand}</h3>
+                  {options.map((option) => (
                     <button
-                      key={model}
-                      className={value === model ? "selected" : ""}
-                      onClick={() => {
-                        onChange(model);
-                        setOpen(false);
-                        setQuery("");
-                      }}
+                      key={option.full}
+                      className={value === option.full ? "selected" : ""}
+                      onClick={() => choose(option.full)}
                     >
-                      <span>{model}</span>
-                      {value === model && <Icon name="check" size={19} />}
+                      <span>{option.model}</span>
+                      {value === option.full && <Icon name="check" size={19} />}
                     </button>
                   ))}
                 </section>
               ))}
               {groups.length === 0 && <p className="picker-empty">خودرویی پیدا نشد</p>}
+              {manual && !carOptions.some((option) => option.full === manual) && (
+                <section>
+                  <h3>خودرو در لیست نیست؟</h3>
+                  <button onClick={() => choose(manual)}>
+                    <span>ثبت دستی «{manual}»</span>
+                  </button>
+                </section>
+              )}
             </div>
           </div>
         </div>
@@ -805,6 +726,7 @@ function YearPicker({
   onChange: (value: number) => void;
 }) {
   const [open, setOpen] = useState(false);
+  // Last 35 years: Jalali 1405..1370, Gregorian 2026..1991.
   const start = calendar === "jalali" ? 1405 : 2026;
   const end = calendar === "jalali" ? 1370 : 1991;
   const years = Array.from({ length: start - end + 1 }, (_, index) => start - index);
@@ -812,7 +734,7 @@ function YearPicker({
     <>
       <button type="button" className="year-button" onClick={() => setOpen(true)}>
         <small>{label}</small>
-        <strong>{value ? faDigits(value) : "انتخاب"}</strong>
+        <strong>{value ? toPersianDigits(value) : "انتخاب"}</strong>
       </button>
       {open && (
         <div className="dialog-layer sheet-backdrop" onClick={() => setOpen(false)}>
@@ -834,7 +756,7 @@ function YearPicker({
                     setOpen(false);
                   }}
                 >
-                  {faDigits(year)}
+                  {toPersianDigits(year)}
                   {value === year && <Icon name="check" size={18} />}
                 </button>
               ))}
@@ -846,34 +768,46 @@ function YearPicker({
   );
 }
 
+/**
+ * Calendar switch + year picker(s). The range mode (requested model years) and the single mode
+ * (sale car year) have independent calendars, so switching one never clears the other (VIP form).
+ */
 function CalendarControl({
   form,
   update,
   mode,
+  error,
 }: {
   form: FormState;
   update: <K extends keyof FormState>(key: K, value: FormState[K]) => void;
   mode: "range" | "single";
+  error?: string;
 }) {
-  const changeCalendar = (calendar: Calendar) => {
-    update("calendar", calendar);
-    update("saleYear", null);
-    update("yearFrom", null);
-    update("yearTo", null);
+  const calendarKey = mode === "range" ? "wantedYearCalendar" : "saleYearCalendar";
+  const calendar = form[calendarKey];
+  const changeCalendar = (next: Calendar) => {
+    if (next === calendar) return;
+    update(calendarKey, next);
+    if (mode === "range") {
+      update("yearFrom", null);
+      update("yearTo", null);
+    } else {
+      update("saleYear", null);
+    }
   };
   return (
     <div className="year-control">
       <div className="segmented">
         <button
           type="button"
-          className={form.calendar === "jalali" ? "active" : ""}
+          className={calendar === "jalali" ? "active" : ""}
           onClick={() => changeCalendar("jalali")}
         >
           شمسی
         </button>
         <button
           type="button"
-          className={form.calendar === "gregorian" ? "active" : ""}
+          className={calendar === "gregorian" ? "active" : ""}
           onClick={() => changeCalendar("gregorian")}
         >
           میلادی
@@ -883,13 +817,13 @@ function CalendarControl({
         {mode === "range" ? (
           <>
             <YearPicker
-              calendar={form.calendar}
+              calendar={calendar}
               label="از سال"
               value={form.yearFrom}
               onChange={(value) => update("yearFrom", value)}
             />
             <YearPicker
-              calendar={form.calendar}
+              calendar={calendar}
               label="تا سال"
               value={form.yearTo}
               onChange={(value) => update("yearTo", value)}
@@ -897,13 +831,14 @@ function CalendarControl({
           </>
         ) : (
           <YearPicker
-            calendar={form.calendar}
+            calendar={calendar}
             label="سال ساخت"
             value={form.saleYear}
             onChange={(value) => update("saleYear", value)}
           />
         )}
       </div>
+      {error && <p className="inline-error">{error}</p>}
     </div>
   );
 }
@@ -939,7 +874,7 @@ function TextField({
           type={type === "number" ? "text" : type}
           inputMode={type === "number" ? "numeric" : undefined}
           onChange={(e) =>
-            onChange(type === "number" ? e.target.value.replace(/[^\d۰-۹,]/g, "") : e.target.value)
+            onChange(type === "number" ? e.target.value.replace(/[^\d۰-۹٠-٩٬,]/g, "") : e.target.value)
           }
           placeholder={placeholder}
         />
@@ -950,7 +885,13 @@ function TextField({
   );
 }
 
+/**
+ * Two price inputs in BILLION toman ("2.2" = 2 billion and 200 million). The raw text is kept
+ * locally so partial input like "2." works; the parent only receives the parsed million-toman
+ * value, plus a validity flag so it can block saving malformed text.
+ */
 function PriceRange({
+  id,
   title,
   firstLabel,
   secondLabel,
@@ -958,7 +899,10 @@ function PriceRange({
   to,
   onFrom,
   onTo,
+  onValidity,
+  error,
 }: {
+  id: string;
   title: string;
   firstLabel: string;
   secondLabel: string;
@@ -966,34 +910,56 @@ function PriceRange({
   to: number | null;
   onFrom: (value: number | null) => void;
   onTo: (value: number | null) => void;
+  onValidity: (inputId: string, invalid: boolean) => void;
+  error?: string;
 }) {
+  const [fromText, setFromText] = useState(() => toPersianDigits(formatBillionInput(from)));
+  const [toText, setToText] = useState(() => toPersianDigits(formatBillionInput(to)));
+  const malformed = !isBillionInputValid(fromText) || !isBillionInputValid(toText);
+  const change = (side: "from" | "to", raw: string) => {
+    const text = raw.replace(/[^\d۰-۹٠-٩.,/٫،]/g, "");
+    const valid = isBillionInputValid(text);
+    const parsed = valid ? parseBillionInput(text) : null;
+    if (side === "from") {
+      setFromText(text);
+      onFrom(parsed);
+    } else {
+      setToText(text);
+      onTo(parsed);
+    }
+    onValidity(`${id}-${side}`, !valid);
+  };
   return (
     <div className="price-group">
       <span className="field-label">
         {title}
-        <small>میلیون تومان</small>
+        <small>میلیارد تومان</small>
       </span>
       <div className="range-fields">
         <label>
           <span>{firstLabel}</span>
           <input
-            inputMode="numeric"
-            value={inputNumber(from)}
-            onChange={(e) => onFrom(numberValue(e.target.value))}
-            placeholder="۰"
+            inputMode="decimal"
+            value={fromText}
+            onChange={(e) => change("from", e.target.value)}
+            placeholder="۲٫۵"
           />
         </label>
         <label>
           <span>{secondLabel}</span>
           <input
-            inputMode="numeric"
-            value={inputNumber(to)}
-            onChange={(e) => onTo(numberValue(e.target.value))}
-            placeholder="۰"
+            inputMode="decimal"
+            value={toText}
+            onChange={(e) => change("to", e.target.value)}
+            placeholder="۳"
           />
         </label>
       </div>
       {(from || to) && <p className="money-helper">{formatRange(from, to)}</p>}
+      {malformed && (
+        <p className="inline-error">عدد معتبر وارد کنید (مثلاً ۲٫۲ یعنی ۲ میلیارد و ۲۰۰ میلیون)</p>
+      )}
+      {error && <p className="inline-error">{error}</p>}
     </div>
   );
 }
@@ -1025,6 +991,7 @@ function CloseStatusSheet({
   onConfirm: (reason: CloseReason, commission: number | null) => void;
 }) {
   const [reason, setReason] = useState<CloseReason | null>(null);
+  // Commission is entered in million toman (integer), unlike prices which are in billions.
   const [commission, setCommission] = useState<number | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const submit = () => {
@@ -1045,9 +1012,9 @@ function CloseStatusSheet({
         <div className="close-options">
           {(
             [
-              ["contract", "قرارداد بسته شد"],
-              ["cancelled", "کنسل کرد"],
-              ["unresponsive", "پاسخگو نبود"],
+              ["contract", CLOSE_REASON_LABELS.contract],
+              ["cancelled", CLOSE_REASON_LABELS.cancelled],
+              ["unresponsive", CLOSE_REASON_LABELS.unresponsive],
             ] as [CloseReason, string][]
           ).map(([key, label]) => (
             <button
@@ -1067,7 +1034,7 @@ function CloseStatusSheet({
             <TextField
               label="مبلغ کمیسیون"
               value={inputNumber(commission)}
-              onChange={(value) => setCommission(numberValue(value))}
+              onChange={(value) => setCommission(parseIntegerInput(value))}
               type="number"
               suffix="میلیون تومان"
               required
@@ -1095,80 +1062,41 @@ function FileSheet({
   kind: Kind;
   record: FileRecord | null;
   onClose: () => void;
-  onSave: (form: FormState) => void;
+  onSave: (form: FormState) => Promise<void>;
   onDelete: () => void;
-  onToast: (text: string) => void;
+  onToast: (text: string, tone?: ToastState["tone"]) => void;
 }) {
   const [form, setForm] = useState<FormState>(() =>
-    record
-      ? {
-          customer: record.customer,
-          phone: record.phone || "",
-          requestCar: record.requestCar || "",
-          saleCar: record.saleCar || "",
-          calendar: record.calendar || "jalali",
-          yearFrom: record.yearFrom,
-          yearTo: record.yearTo,
-          saleYear: record.saleYear,
-          mileage: record.mileage,
-          color: record.color || "",
-          budgetFrom: record.budgetFrom,
-          budgetTo: record.budgetTo,
-          salePriceFrom: record.salePriceFrom,
-          salePriceTo: record.salePriceTo,
-          inspection: record.inspection || "",
-          owner: record.owner,
-          source: record.source,
-          statuses: [...record.statuses, false].slice(0, 5),
-          followUps: record.followUps,
-          notes: record.notes || "",
-          fileStatus: record.fileStatus || "active",
-          closeReason: record.closeReason,
-          commission: record.commission,
-        }
-      : { ...emptyForm, statuses: [...emptyForm.statuses] },
+    record ? recordToForm(record) : createEmptyForm(),
   );
   const [submitted, setSubmitted] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [closeSheet, setCloseSheet] = useState(false);
+  // Price inputs report malformed raw text here so a half-typed value can never be saved as empty.
+  const [invalidInputs, setInvalidInputs] = useState<Record<string, boolean>>({});
+  const errors = useMemo(() => validateForm(kind, form), [kind, form]);
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((previous) => ({ ...previous, [key]: value }));
-  const submit = () => {
+  const setValidity = (inputId: string, invalid: boolean) =>
+    setInvalidInputs((previous) =>
+      previous[inputId] === invalid ? previous : { ...previous, [inputId]: invalid },
+    );
+  const submit = async () => {
     setSubmitted(true);
-    if (!form.customer.trim()) return;
-    onSave(form);
-  };
-  const setClosed = () => setCloseSheet(true);
-  const share = async () => {
-    const carText =
-      kind === "buyers"
-        ? form.requestCar
-        : kind === "sellers"
-          ? form.saleCar
-          : `${form.saleCar} / ${form.requestCar}`;
-    const price =
-      kind === "buyers"
-        ? formatRange(form.budgetFrom, form.budgetTo)
-        : formatRange(form.salePriceFrom, form.salePriceTo);
-    const summary = `پرونده ${kind === "vip" ? "VIP" : kind === "buyers" ? "خریدار" : "فروشنده"}\nنام: ${form.customer}\nتماس: ${form.phone}\nخودرو: ${carText}\nقیمت: ${price}`;
+    if (Object.keys(errors).length > 0 || Object.values(invalidInputs).some(Boolean)) return;
+    setSaving(true);
     try {
-      await navigator.clipboard.writeText(summary);
-    } catch {
-      /* clipboard ممکن است در preview مجوز نداشته باشد. */
+      await onSave(form);
+    } finally {
+      setSaving(false);
     }
-    onToast("متن کپی شد");
   };
-  const toggleLabels =
-    kind === "buyers"
-      ? ["تولید محتوای استوری", "پرشدن فرم", "انتقال به کانال فایل‌ها", "مشاوره خرید"]
-      : kind === "sellers"
-        ? ["تولید محتوای استوری", "پرشدن فرم", "انتقال به کانال فایل‌ها", "آگهی دیوار"]
-        : [
-            "تولید محتوای استوری",
-            "پرشدن فرم",
-            "انتقال به کانال فایل‌ها",
-            "مشاوره خرید",
-            "آگهی دیوار",
-          ];
+  const share = async () => {
+    const copied = await copyText(buildShareText(kind, form));
+    if (copied) onToast("متن کپی شد");
+    else onToast("کپی انجام نشد. دوباره تلاش کنید", "error");
+  };
+  const shown = <K extends keyof FormErrors>(key: K) => (submitted ? errors[key] : undefined);
   const saleFields = (
     <>
       <CarPicker
@@ -1183,7 +1111,7 @@ function FileSheet({
       <TextField
         label="کارکرد"
         value={inputNumber(form.mileage)}
-        onChange={(value) => update("mileage", numberValue(value))}
+        onChange={(value) => update("mileage", parseIntegerInput(value))}
         type="number"
         suffix="کیلومتر"
         placeholder="مثلاً ۵۰٬۰۰۰"
@@ -1195,6 +1123,7 @@ function FileSheet({
         placeholder="مثلاً سفید"
       />
       <PriceRange
+        id="salePrice"
         title="قیمت فروش"
         firstLabel="کف قیمت"
         secondLabel="سقف قیمت"
@@ -1202,6 +1131,8 @@ function FileSheet({
         to={form.salePriceTo}
         onFrom={(value) => update("salePriceFrom", value)}
         onTo={(value) => update("salePriceTo", value)}
+        onValidity={setValidity}
+        error={shown("salePrice")}
       />
       <TextField
         label="وضعیت کارشناسی"
@@ -1220,9 +1151,10 @@ function FileSheet({
       />
       <div className="field-block">
         <span className="field-label">بازه سال مدل</span>
-        <CalendarControl form={form} update={update} mode="range" />
+        <CalendarControl form={form} update={update} mode="range" error={shown("years")} />
       </div>
       <PriceRange
+        id="budget"
         title="بودجه خرید"
         firstLabel="از"
         secondLabel="تا"
@@ -1230,9 +1162,24 @@ function FileSheet({
         to={form.budgetTo}
         onFrom={(value) => update("budgetFrom", value)}
         onTo={(value) => update("budgetTo", value)}
+        onValidity={setValidity}
+        error={shown("budget")}
+      />
+      <TextField
+        label="رنگ مورد نظر"
+        value={form.wantedColor}
+        onChange={(value) => update("wantedColor", value)}
+        placeholder="مثلاً سفید یا مشکی"
+      />
+      <TextField
+        label="وضعیت کارشناسی"
+        value={form.wantedInspection}
+        onChange={(value) => update("wantedInspection", value)}
+        placeholder="مثلاً بدون رنگ"
       />
     </>
   );
+  const sectionNumber = (base: number) => toPersianDigits(kind === "vip" ? base + 1 : base);
   return (
     <div className="sheet-layer" role="dialog" aria-modal="true">
       <div className="sheet">
@@ -1240,11 +1187,7 @@ function FileSheet({
           <button className="icon-button" onClick={onClose} aria-label="بستن">
             <Icon name="close" />
           </button>
-          <h1>
-            {record
-              ? "ویرایش پرونده"
-              : `پرونده جدید ${kind === "buyers" ? "خریدار" : kind === "sellers" ? "فروشنده" : "VIP"}`}
-          </h1>
+          <h1>{record ? "ویرایش پرونده" : `پرونده جدید ${KIND_NOUN[kind]}`}</h1>
           <span />
         </header>
         <div className="form-scroll">
@@ -1258,7 +1201,7 @@ function FileSheet({
               onChange={(value) => update("customer", value)}
               placeholder="مثلاً علی رضایی"
               required
-              error={submitted && !form.customer.trim() ? "نام مشتری الزامی است" : undefined}
+              error={shown("customer")}
             />
             <TextField
               label="شماره تماس"
@@ -1266,9 +1209,23 @@ function FileSheet({
               onChange={(value) => update("phone", value)}
               type="tel"
               placeholder="۰۹۱۲۱۲۳۴۵۶۷"
+              error={shown("phone")}
+            />
+            <TextField
+              label="شهر مشتری"
+              value={form.city}
+              onChange={(value) => update("city", value)}
+              placeholder="مثلاً مشهد"
             />
           </section>
-          {kind === "buyers" && <section className="form-section">{requestFields}</section>}
+          {kind === "buyers" && (
+            <section className="form-section">
+              <h2>
+                <span>۲</span> خودروی درخواستی
+              </h2>
+              {requestFields}
+            </section>
+          )}
           {kind === "sellers" && (
             <section className="form-section">
               <h2>
@@ -1295,7 +1252,7 @@ function FileSheet({
           )}
           <section className="form-section">
             <h2>
-              <span>{kind === "vip" ? "۴" : "۳"}</span> اطلاعات فایل
+              <span>{sectionNumber(3)}</span> اطلاعات فایل
             </h2>
             <TextField
               label="مبدا فایل"
@@ -1336,26 +1293,22 @@ function FileSheet({
           </section>
           <section className="form-section">
             <h2>
-              <span>{kind === "vip" ? "۵" : "۴"}</span> وضعیت‌ها
+              <span>{sectionNumber(4)}</span> وضعیت‌ها
             </h2>
             <div className="toggle-group">
-              {toggleLabels.map((label, index) => (
+              {statusKeys(kind).map((key) => (
                 <Toggle
-                  key={label}
-                  label={label}
-                  checked={!!form.statuses[index]}
-                  onChange={() => {
-                    const statuses = [...form.statuses];
-                    statuses[index] = !statuses[index];
-                    update("statuses", statuses);
-                  }}
+                  key={key}
+                  label={TOGGLE_LABELS[key]}
+                  checked={form[key]}
+                  onChange={() => update(key, !form[key])}
                 />
               ))}
             </div>
           </section>
           <section className="form-section">
             <h2>
-              <span>{kind === "vip" ? "۶" : "۵"}</span> پیگیری‌ها
+              <span>{sectionNumber(5)}</span> پیگیری‌ها
             </h2>
             <div className="counter-row">
               <span>تعداد پیگیری‌ها</span>
@@ -1367,7 +1320,7 @@ function FileSheet({
                 >
                   −
                 </button>
-                <strong>{faDigits(form.followUps)}</strong>
+                <strong>{toPersianDigits(form.followUps)}</strong>
                 <button
                   type="button"
                   disabled={form.fileStatus === "closed"}
@@ -1409,15 +1362,15 @@ function FileSheet({
               <button
                 type="button"
                 className={form.fileStatus === "closed" ? "closed" : ""}
-                onClick={setClosed}
+                onClick={() => setCloseSheet(true)}
               >
                 خاتمه یافته
               </button>
             </div>
-            {form.fileStatus === "closed" && (
+            {form.fileStatus === "closed" && form.closeReason && (
               <p className="closed-summary">
                 <Icon name="check" size={16} />
-                {closeReasonLabel({ ...record, ...form } as FileRecord)}
+                {CLOSE_REASON_LABELS[form.closeReason]}
                 {form.closeReason === "contract" && form.commission
                   ? `، کمیسیون ${formatMoney(form.commission)}`
                   : ""}
@@ -1436,7 +1389,7 @@ function FileSheet({
           )}
         </div>
         <div className="sticky-action">
-          <button className="primary-button" onClick={submit}>
+          <button className="primary-button" onClick={submit} disabled={saving}>
             ذخیره
           </button>
         </div>
@@ -1462,13 +1415,14 @@ function FileSheet({
 function SettingsScreen({
   records,
   onClose,
-  onToast,
+  onExport,
+  onImport,
 }: {
   records: FileRecord[];
   onClose: () => void;
-  onToast: (text: string) => void;
+  onExport: (kind: Kind) => void;
+  onImport: (kind: Kind, file: File) => void;
 }) {
-  const [importDialog, setImportDialog] = useState<Kind | null>(null);
   const [pendingImport, setPendingImport] = useState<Kind>("buyers");
   const inputRef = useRef<HTMLInputElement>(null);
   return (
@@ -1488,11 +1442,12 @@ function SettingsScreen({
         </div>
         <p>اطلاعات فقط روی همین گوشی ذخیره می‌شود. هفته‌ای یک بار خروجی بگیرید و فایل را نگه دارید.</p>
       </section>
+      {/* TODO(csv): show the real last-export time and the 7-day reminder banner. */}
       <div className="last-backup">
         <span className="status-dot" />
         <div>
           <small>آخرین پشتیبان‌گیری</small>
-          <strong>۳ روز پیش</strong>
+          <strong>هنوز پشتیبان‌گیری نشده</strong>
         </div>
       </div>
       {(["buyers", "sellers", "vip"] as Kind[]).map((kind) => (
@@ -1506,11 +1461,11 @@ function SettingsScreen({
                 پرونده‌های{" "}
                 {kind === "buyers" ? "خریداران" : kind === "sellers" ? "فروشندگان" : "VIP"}
               </h2>
-              <p>{faDigits(records.filter((item) => item.kind === kind).length)} پرونده ثبت‌شده</p>
+              <p>{toPersianDigits(records.filter((item) => item.kind === kind).length)} پرونده ثبت‌شده</p>
             </div>
           </div>
           <div className="backup-actions">
-            <button className="primary-button" onClick={() => onToast("خروجی آماده شد")}>
+            <button className="primary-button" onClick={() => onExport(kind)}>
               <Icon name="download" size={20} />
               خروجی CSV
             </button>
@@ -1533,37 +1488,11 @@ function SettingsScreen({
         accept=".csv,text/csv"
         hidden
         onChange={(event) => {
-          if (event.target.files?.[0]) setImportDialog(pendingImport);
+          const file = event.target.files?.[0];
+          if (file) onImport(pendingImport, file);
           event.target.value = "";
         }}
       />
-      {importDialog && (
-        <ConfirmDialog
-          title="ورود اطلاعات"
-          body={
-            <div className="import-summary">
-              <p>فایل آماده ورود است:</p>
-              <ul>
-                <li>
-                  <b>۱۲</b> پرونده جدید
-                </li>
-                <li>
-                  <b>۳</b> پرونده به‌روزرسانی
-                </li>
-                <li className="invalid">
-                  <b>۱</b> ردیف نامعتبر
-                </li>
-              </ul>
-            </div>
-          }
-          confirmLabel="ادامه"
-          onCancel={() => setImportDialog(null)}
-          onConfirm={() => {
-            setImportDialog(null);
-            onToast("اطلاعات با موفقیت وارد شد");
-          }}
-        />
-      )}
     </main>
   );
 }
@@ -1632,65 +1561,23 @@ function AddMenu({ onSelect, onClose }: { onSelect: (kind: Kind) => void; onClos
   );
 }
 
-const migrateRecords = (raw: unknown): FileRecord[] => {
-  if (!Array.isArray(raw)) return initialRecords;
-  return raw.map((item: Partial<FileRecord> & { car?: string; wantedCar?: string }) => {
-    const kind: Kind = item.kind === "vip" ? "vip" : item.kind === "sellers" ? "sellers" : "buyers";
-    return {
-      ...emptyForm,
-      id: item.id || Date.now() + Math.random(),
-      kind,
-      customer: item.customer || "",
-      phone: item.phone || "",
-      date: item.date || "۲۳ آبان ۱۴۰۵",
-      requestCar: item.requestCar || (kind === "buyers" ? item.car || "" : item.wantedCar || ""),
-      saleCar: item.saleCar || (kind === "sellers" ? item.car || "" : ""),
-      owner: item.owner || "ثبت نشده",
-      source: item.source || "ثبت نشده",
-      statuses: [...(item.statuses || []), false, false, false, false, false].slice(0, 5),
-      followUps: item.followUps || 0,
-      fileStatus: item.fileStatus || "active",
-      yearFrom: item.yearFrom ?? null,
-      yearTo: item.yearTo ?? null,
-      saleYear: item.saleYear ?? null,
-      mileage: item.mileage ?? null,
-      budgetFrom: item.budgetFrom ?? null,
-      budgetTo: item.budgetTo ?? null,
-      salePriceFrom: item.salePriceFrom ?? null,
-      salePriceTo: item.salePriceTo ?? null,
-    };
-  });
-};
-
 export default function App() {
+  const { records, loading, storageBlocked, addRecord, updateRecord, removeRecord } = useFiles();
   const [screen, setScreen] = useState<Screen>("buyers");
   const [previousScreen, setPreviousScreen] = useState<Kind>("buyers");
-  const [records, setRecords] = useState<FileRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem("car-files");
-      return saved ? migrateRecords(JSON.parse(saved)) : initialRecords;
-    } catch {
-      return initialRecords;
-    }
-  });
   const [sheet, setSheet] = useState<{ kind: Kind; record: FileRecord | null } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FileRecord | null>(null);
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [storageUnavailable, setStorageUnavailable] = useState(false);
-  useEffect(() => {
-    try {
-      localStorage.setItem("car-files", JSON.stringify(records));
-    } catch {
-      setStorageUnavailable(true);
-    }
-  }, [records]);
+  // Always read the latest list from event handlers (avoids stale closures on rapid taps).
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(""), 2500);
+    const timer = window.setTimeout(() => setToast(null), 2500);
     return () => window.clearTimeout(timer);
   }, [toast]);
-  const showToast = (text: string) => setToast(text);
+  const showToast = (text: string, tone: ToastState["tone"] = "ok") => setToast({ text, tone });
   const changeTab = (kind: Kind) => {
     setScreen(kind);
     setPreviousScreen(kind);
@@ -1700,36 +1587,62 @@ export default function App() {
     if (screen !== "settings") setPreviousScreen(screen);
     setScreen("settings");
   };
-  const saveRecord = (form: FormState) => {
+  const saveRecord = async (form: FormState) => {
     if (!sheet) return;
-    if (sheet.record)
-      setRecords((items) =>
-        items.map((item) => (item.id === sheet.record?.id ? { ...item, ...form } : item)),
-      );
-    else
-      setRecords((items) => [
-        {
-          ...form,
-          id: Date.now(),
-          kind: sheet.kind,
-          date: "۲۳ آبان ۱۴۰۵",
-          owner: form.owner || "ثبت نشده",
-          source: form.source || "ثبت نشده",
-        },
-        ...items,
-      ]);
-    setSheet(null);
-    showToast("ذخیره شد");
+    // Trim and normalize on save so stored values (and later CSV/share text) are clean.
+    const cleaned: FormState = {
+      ...form,
+      customer: form.customer.trim(),
+      phone: normalizePhone(form.phone),
+      city: form.city.trim(),
+      owner: form.owner.trim(),
+      source: form.source.trim(),
+    };
+    try {
+      if (sheet.record) await updateRecord(applyForm(sheet.record, cleaned));
+      else await addRecord(createRecord(sheet.kind, cleaned));
+      setSheet(null);
+      showToast("ذخیره شد");
+    } catch {
+      showToast("ذخیره نشد. دوباره تلاش کنید", "error");
+    }
   };
-  const removeRecord = (record: FileRecord) => {
-    setRecords((items) => items.filter((item) => item.id !== record.id));
-    setDeleteTarget(null);
-    setSheet(null);
-    showToast("حذف شد");
+  const changeFollowUps = async (id: string, delta: number) => {
+    const record = recordsRef.current.find((item) => item.id === id);
+    if (!record || record.fileStatus !== "active") return;
+    try {
+      await updateRecord({
+        ...record,
+        followUps: Math.max(0, record.followUps + delta),
+        updatedAt: new Date().toISOString(),
+      });
+    } catch {
+      showToast("ذخیره نشد. دوباره تلاش کنید", "error");
+    }
+  };
+  const confirmDelete = async (record: FileRecord) => {
+    try {
+      await removeRecord(record.id);
+      setDeleteTarget(null);
+      setSheet(null);
+      showToast("حذف شد");
+    } catch {
+      showToast("حذف نشد. دوباره تلاش کنید", "error");
+    }
+  };
+  // TODO(csv): replace these stubs with real CSV export/import (lib/csv.ts) per TASK.md.
+  const exportCsv = (kind: Kind) => {
+    void kind;
+    showToast("خروجی CSV هنوز فعال نشده است", "error");
+  };
+  const importCsv = (kind: Kind, file: File) => {
+    void kind;
+    void file;
+    showToast("ورود از CSV هنوز فعال نشده است", "error");
   };
   return (
     <div className="app-shell" dir="rtl">
-      {storageUnavailable && (
+      {storageBlocked && (
         <div className="storage-warning">
           <Icon name="warning" size={19} />
           حافظه مرورگر در دسترس نیست. داده‌ها ذخیره نمی‌شوند.
@@ -1739,24 +1652,18 @@ export default function App() {
         <SettingsScreen
           records={records}
           onClose={() => setScreen(previousScreen)}
-          onToast={showToast}
+          onExport={exportCsv}
+          onImport={importCsv}
         />
       ) : (
         <ListScreen
           kind={screen}
           records={records.filter((record) => record.kind === screen)}
+          loading={loading}
           onSettings={openSettings}
           onEdit={(record) => setSheet({ kind: screen, record })}
           onDelete={setDeleteTarget}
-          onFollowUp={(id, delta) =>
-            setRecords((items) =>
-              items.map((item) =>
-                item.id === id && item.fileStatus === "active"
-                  ? { ...item, followUps: Math.max(0, item.followUps + delta) }
-                  : item,
-              ),
-            )
-          }
+          onFollowUp={changeFollowUps}
         />
       )}
       {screen !== "settings" && (
@@ -1797,13 +1704,13 @@ export default function App() {
           confirmLabel="حذف"
           danger
           onCancel={() => setDeleteTarget(null)}
-          onConfirm={() => removeRecord(deleteTarget)}
+          onConfirm={() => confirmDelete(deleteTarget)}
         />
       )}
       {toast && (
-        <div className="toast">
-          <Icon name="check" size={19} />
-          {toast}
+        <div className={toast.tone === "error" ? "toast error" : "toast"}>
+          <Icon name={toast.tone === "error" ? "warning" : "check"} size={19} />
+          {toast.text}
         </div>
       )}
     </div>
