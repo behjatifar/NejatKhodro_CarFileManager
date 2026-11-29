@@ -19,3 +19,7 @@ logs/
 # beside it.
 /.plugins/
 /.opencode-skills/
+`server/data/`
+`*.db`
+ `*.db.gz`
+ `file-app.bin

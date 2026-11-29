@@ -1,0 +1,6 @@
+# Replace with your domain (its DNS A record must point to this server).
+# Caddy gets and renews the HTTPS certificate by itself and passes X-Forwarded-For.
+files.example.com {
+	encode zstd gzip
+	reverse_proxy 0.0.0.0:8080
+}

@@ -2,6 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import carsData from "./data/cars.json";
 import { CLOSE_REASON_LABELS, STATUS_FIELDS, STATUS_LABELS } from "./config/fields";
 import { useFiles } from "./hooks/useFiles";
+import {
+  formatBackupTime,
+  latestExport,
+  readExportTimes,
+  recordExport,
+  type BackupReminder,
+  type ExportTimes,
+} from "./lib/backup";
+import { buildCsv, planCsvImport, type CsvImportPlan } from "./lib/csv";
+import { csvFilename, downloadCsv } from "./lib/download";
+import { useAuth } from "./hooks/useAuth";
+import { BootScreen, ConnectionProblem, LoginScreen, ServerUnreachable } from "./LoginScreen";
+import { ApiError, errorText, type ApiUser } from "./lib/api";
+import { clearLocalFiles, findLocalMigration, type LocalMigration } from "./lib/migration";
 import { filterRecords, getStatusSummary, normalizeRecordDate } from "./lib/filters";
 import {
   formatBillionInput,
@@ -11,6 +25,7 @@ import {
   parseBillionInput,
 } from "./lib/money";
 import { formatNumericLabel, normalizeText, toLatinDigits, toPersianDigits } from "./lib/normalize";
+import { normalizePhone } from "./lib/phone";
 import { applyForm, createEmptyForm, createRecord } from "./lib/records";
 import { buildShareText } from "./lib/shareText";
 import type {
@@ -107,16 +122,6 @@ const parseIntegerInput = (value: string): number | null => {
 };
 
 const inputNumber = (value: number | null) => (value ? formatNumericLabel(value) : "");
-
-/** Converts typed phone numbers to the 09xxxxxxxxx form (handles Persian digits, +98, spaces). */
-const normalizePhone = (value: string): string => {
-  let phone = toLatinDigits(value).replace(/[\s\-()]/g, "");
-  if (phone.startsWith("+98")) phone = `0${phone.slice(3)}`;
-  else if (phone.startsWith("0098")) phone = `0${phone.slice(4)}`;
-  else if (/^98\d{10}$/.test(phone)) phone = `0${phone.slice(2)}`;
-  else if (/^9\d{9}$/.test(phone)) phone = `0${phone}`;
-  return phone;
-};
 
 /** Form validation shared by all three kinds; messages are shown after the first save attempt. */
 function validateForm(kind: Kind, form: FormState): FormErrors {
@@ -215,7 +220,8 @@ function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
     star: <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z" />,
     settings: (
       <>
-        <path d="m14.7 6.3 3-3a4 4 0 0 1-5 5l-7.4 7.4a2 2 0 1 0 3 3l7.4-7.4a4 4 0 0 1 5-5l-3 3" />
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+        <circle cx="12" cy="12" r="3" />
       </>
     ),
     database: (
@@ -353,7 +359,8 @@ function Nav({ screen, onChange }: { screen: Screen; onChange: (screen: Kind) =>
   );
 }
 
-function FileCard({
+function FileCard(
+  {
   record,
   onEdit,
   onDelete,
@@ -362,6 +369,16 @@ function FileCard({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  /** Small colored marker: red = car for sale, green = requested car. */
+function KindDot({ tone }: { tone: "sale" | "buy" }) {
+  return (
+    <i
+      className={`kind-dot ${tone}`}
+      role="img"
+      aria-label={tone === "sale" ? "خودروی فروشی" : "خودروی درخواستی"}
+    />
+  );
+}
   const [menuOpen, setMenuOpen] = useState(false);
   const keys = statusKeys(record.kind);
   const done = getStatusSummary(record);
@@ -380,14 +397,17 @@ function FileCard({
             {record.kind === "vip" ? (
               <div className="vip-cars">
                 <p>
+                  <KindDot tone="sale" />
                   <span>فروش:</span> {record.saleCar || "ثبت نشده"}
                 </p>
                 <p>
+                  <KindDot tone="buy" />
                   <span>درخواست:</span> {record.requestCar || "ثبت نشده"}
                 </p>
               </div>
             ) : (
               <p className="car-name">
+                 <KindDot tone={record.kind === "buyers" ? "buy" : "sale"} />
                 <Icon name="car" size={18} />
                 {record.kind === "buyers" ? record.requestCar : record.saleCar}
               </p>
@@ -476,6 +496,8 @@ function ListScreen({
   kind,
   records,
   loading,
+  backupReminder,
+  onDismissReminder,
   onSettings,
   onEdit,
   onDelete,
@@ -483,6 +505,8 @@ function ListScreen({
   kind: Kind;
   records: FileRecord[];
   loading: boolean;
+  backupReminder: BackupReminder;
+  onDismissReminder: () => void;
   onSettings: () => void;
   onEdit: (record: FileRecord) => void;
   onDelete: (record: FileRecord) => void;
@@ -510,6 +534,22 @@ function ListScreen({
           <Icon name="settings" />
         </button>
       </header>
+      {backupReminder && (
+        <div className="backup-banner" role="status">
+          <Icon name="warning" size={22} />
+          <p>
+            {backupReminder === "never"
+              ? "هنوز از اطلاعات پشتیبان‌گیری نکرده‌اید."
+              : "بیش از ۷ روز از آخرین پشتیبان‌گیری گذشته است."}
+          </p>
+          <button className="banner-action" onClick={onSettings}>
+            پشتیبان‌گیری
+          </button>
+          <button className="banner-close" onClick={onDismissReminder} aria-label="بستن یادآوری">
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      )}
       <div className="smart-search">
         <select
           aria-label="جستجو براساس"
@@ -963,16 +1003,18 @@ function CloseStatusSheet({
   onConfirm,
 }: {
   onCancel: () => void;
-  onConfirm: (reason: CloseReason, commission: number | null) => void;
+  onConfirm: (reason: CloseReason, commission: number | null, cancelReason: string) => void;
 }) {
   const [reason, setReason] = useState<CloseReason | null>(null);
+  // Optional free-text note, shown and kept only when the reason is «کنسل کرد».
+  const [cancelReason, setCancelReason] = useState("");
   // Commission is entered in million toman (integer), unlike prices which are in billions.
   const [commission, setCommission] = useState<number | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const submit = () => {
     setSubmitted(true);
     if (!reason || (reason === "contract" && !commission)) return;
-    onConfirm(reason, commission);
+    onConfirm(reason, commission, reason === "cancelled" ? cancelReason.trim() : "");
   };
   return (
     <div className="dialog-layer sheet-backdrop" onClick={onCancel}>
@@ -1016,6 +1058,16 @@ function CloseStatusSheet({
               error={submitted && !commission ? "مبلغ کمیسیون الزامی است" : undefined}
             />
             {commission && <p className="money-helper">{formatMoney(commission)}</p>}
+          </div>
+        )}
+        {reason === "cancelled" && (
+          <div className="commission-field">
+            <TextField
+              label="علت کنسل شدن"
+              value={cancelReason}
+              onChange={setCancelReason}
+              placeholder="مثلاً: خودرو را جای دیگر فروخت"
+            />
           </div>
         )}
         <button className="primary-button" onClick={submit}>
@@ -1304,6 +1356,7 @@ function FileSheet({
                     fileStatus: "active",
                     closeReason: undefined,
                     commission: null,
+                    cancelReason: undefined,
                   }))
                 }
               >
@@ -1324,6 +1377,7 @@ function FileSheet({
                 {form.closeReason === "contract" && form.commission
                   ? `، کمیسیون ${formatMoney(form.commission)}`
                   : ""}
+                {form.closeReason === "cancelled" && form.cancelReason ? `، علت: ${form.cancelReason}` : ""}
               </p>
             )}
           </section>
@@ -1346,12 +1400,13 @@ function FileSheet({
         {closeSheet && (
           <CloseStatusSheet
             onCancel={() => setCloseSheet(false)}
-            onConfirm={(reason, commission) => {
+            onConfirm={(reason, commission, cancelReason) => {
               setForm((previous) => ({
                 ...previous,
                 fileStatus: "closed",
                 closeReason: reason,
                 commission,
+                cancelReason: cancelReason || undefined,
               }));
               setCloseSheet(false);
             }}
@@ -1364,17 +1419,24 @@ function FileSheet({
 
 function SettingsScreen({
   records,
+  exportTimes,
+  user,
+  onSignOut,
   onClose,
   onExport,
   onImport,
 }: {
   records: FileRecord[];
+  exportTimes: ExportTimes;
+  user: ApiUser;
+  onSignOut: () => void;
   onClose: () => void;
   onExport: (kind: Kind) => void;
   onImport: (kind: Kind, file: File) => void;
 }) {
   const [pendingImport, setPendingImport] = useState<Kind>("buyers");
   const inputRef = useRef<HTMLInputElement>(null);
+  const lastExport = latestExport(exportTimes);
   return (
     <main className="page backup-page settings-page">
       <header className="page-header">
@@ -1390,14 +1452,22 @@ function SettingsScreen({
         <div className="info-icon">
           <Icon name="database" />
         </div>
-        <p>اطلاعات فقط روی همین گوشی ذخیره می‌شود. هفته‌ای یک بار خروجی بگیرید و فایل را نگه دارید.</p>
+        <p>پرونده‌ها روی سرور مشترک ذخیره می‌شوند و همه‌ی کارشناس‌ها یک مجموعه را می‌بینند. خروجی CSV فقط برای نسخه‌ی پشتیبان شخصی یا انتقال داده است.</p>
       </section>
-      {/* TODO(csv): show the real last-export time and the 7-day reminder banner. */}
+      <section className="account-card">
+        <div>
+          <small>واردشده با نام</small>
+          <strong>{user.displayName}</strong>
+        </div>
+        <button className="secondary-button" onClick={onSignOut}>
+          خروج از حساب
+        </button>
+      </section>
       <div className="last-backup">
         <span className="status-dot" />
         <div>
           <small>آخرین پشتیبان‌گیری</small>
-          <strong>هنوز پشتیبان‌گیری نشده</strong>
+          <strong>{lastExport ? formatBackupTime(lastExport) : "هنوز پشتیبان‌گیری نشده"}</strong>
         </div>
       </div>
       {(["buyers", "sellers", "vip"] as Kind[]).map((kind) => (
@@ -1411,7 +1481,10 @@ function SettingsScreen({
                 پرونده‌های{" "}
                 {kind === "buyers" ? "خریداران" : kind === "sellers" ? "فروشندگان" : "VIP"}
               </h2>
-              <p>{toPersianDigits(records.filter((item) => item.kind === kind).length)} پرونده ثبت‌شده</p>
+              <p>
+                {toPersianDigits(records.filter((item) => item.kind === kind).length)} پرونده ثبت‌شده
+                {exportTimes[kind] ? ` · آخرین خروجی ${normalizeRecordDate(exportTimes[kind] as string)}` : ""}
+              </p>
             </div>
           </div>
           <div className="backup-actions">
@@ -1435,7 +1508,7 @@ function SettingsScreen({
       <input
         ref={inputRef}
         type="file"
-        accept=".csv,text/csv"
+        accept=".csv,text/csv,application/vnd.ms-excel,text/plain"
         hidden
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -1451,6 +1524,7 @@ function ConfirmDialog({
   title,
   body,
   confirmLabel,
+  cancelLabel = "انصراف",
   danger,
   onCancel,
   onConfirm,
@@ -1458,9 +1532,11 @@ function ConfirmDialog({
   title: string;
   body: React.ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   danger?: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  /** Omit to show an information-only dialog with a single close button. */
+  onConfirm?: () => void;
 }) {
   return (
     <div className="dialog-layer" role="alertdialog" aria-modal="true">
@@ -1468,17 +1544,64 @@ function ConfirmDialog({
         <h2>{title}</h2>
         <div className="dialog-body">{body}</div>
         <div className="dialog-actions">
+          {onConfirm && (
+            <button
+              className={danger ? "dialog-confirm danger-bg" : "dialog-confirm"}
+              onClick={onConfirm}
+            >
+              {confirmLabel}
+            </button>
+          )}
           <button
-            className={danger ? "dialog-confirm danger-bg" : "dialog-confirm"}
-            onClick={onConfirm}
+            className="dialog-cancel"
+            style={onConfirm ? undefined : { gridColumn: "1 / -1" }}
+            onClick={onCancel}
           >
-            {confirmLabel}
-          </button>
-          <button className="dialog-cancel" onClick={onCancel}>
-            انصراف
+            {cancelLabel}
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Body of the CSV import preview: real counts, then the first invalid rows with reasons. */
+function ImportSummary({ plan, fileName }: { plan: CsvImportPlan; fileName: string }) {
+  const count = (value: number) => toPersianDigits(value);
+  const shownIssues = plan.invalid.slice(0, 5);
+  return (
+    <div className="import-summary">
+      <div>{fileName}</div>
+      {plan.fatal ? (
+        <ul>
+          <li className="invalid">{plan.fatal}</li>
+        </ul>
+      ) : (
+        <>
+          <ul>
+            <li>{count(plan.toAdd.length)} پرونده جدید</li>
+            <li>{count(plan.toUpdate.length)} پرونده به‌روزرسانی می‌شود (نسخه جدیدتر)</li>
+            <li>{count(plan.unchanged)} پرونده بدون تغییر (نسخه فعلی برابر یا جدیدتر است)</li>
+            {plan.duplicatesInFile > 0 && <li>{count(plan.duplicatesInFile)} ردیف تکراری داخل فایل</li>}
+            <li className="invalid">{count(plan.invalid.length)} ردیف نامعتبر</li>
+          </ul>
+          {shownIssues.length > 0 && (
+            <ul>
+              {shownIssues.map((issue) => (
+                <li className="invalid" key={issue.line}>
+                  ردیف {count(issue.line)}: {issue.reasons[0]}
+                </li>
+              ))}
+              {plan.invalid.length > shownIssues.length && (
+                <li className="invalid">و {count(plan.invalid.length - shownIssues.length)} ردیف نامعتبر دیگر</li>
+              )}
+            </ul>
+          )}
+          {plan.unknownColumns.length > 0 && (
+            <div>ستون‌های ناشناخته نادیده گرفته شد: {plan.unknownColumns.join("، ")}</div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -1511,19 +1634,31 @@ function AddMenu({ onSelect, onClose }: { onSelect: (kind: Kind) => void; onClos
   );
 }
 
-export default function App() {
-  const { records, loading, storageBlocked, addRecord, updateRecord, removeRecord } = useFiles();
+/** The signed-in app: everything that needs the shared data. Mounted only while a session exists. */
+function Workspace({ user, onSignOut }: { user: ApiUser; onSignOut: () => Promise<void> }) {
+  const { records, loading, loadFailed, syncError, refresh, addRecord, updateRecord, removeRecord, importRecords } =
+    useFiles();
   const [screen, setScreen] = useState<Screen>("buyers");
   const [previousScreen, setPreviousScreen] = useState<Kind>("buyers");
   const [sheet, setSheet] = useState<{ kind: Kind; record: FileRecord | null } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FileRecord | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [exportTimes, setExportTimes] = useState<ExportTimes>(readExportTimes);
+  const [migration, setMigration] = useState<LocalMigration | null>(null);
+  const migrationChecked = useRef(false);
+  const [importPreview, setImportPreview] = useState<{ plan: CsvImportPlan; fileName: string } | null>(null);
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2500);
+    const timer = window.setTimeout(() => setToast(null), toast.tone === "error" ? 4500 : 2500);
     return () => window.clearTimeout(timer);
   }, [toast]);
+  // After the first successful load, offer to move records an older version kept in this browser.
+  useEffect(() => {
+    if (loading || loadFailed || migrationChecked.current) return;
+    migrationChecked.current = true;
+    void findLocalMigration(records).then(setMigration);
+  }, [loading, loadFailed, records]);
   const showToast = (text: string, tone: ToastState["tone"] = "ok") => setToast({ text, tone });
   const changeTab = (kind: Kind) => {
     setScreen(kind);
@@ -1550,8 +1685,17 @@ export default function App() {
       else await addRecord(createRecord(sheet.kind, cleaned));
       setSheet(null);
       showToast("ذخیره شد");
-    } catch {
-      showToast("ذخیره نشد. دوباره تلاش کنید", "error");
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "version_conflict") {
+        // useFiles already replaced the file with the server's current copy; reopen it fresh.
+        setSheet(null);
+        showToast("این پرونده توسط کارشناس دیگری تغییر کرده؛ نسخه جدید بارگذاری شد", "error");
+      } else if (error instanceof ApiError && error.code === "not_found") {
+        setSheet(null);
+        showToast("این پرونده توسط کارشناس دیگری حذف شده است", "error");
+      } else {
+        showToast(errorText(error, "ذخیره نشد. دوباره تلاش کنید"), "error");
+      }
     }
   };
   const confirmDelete = async (record: FileRecord) => {
@@ -1560,40 +1704,102 @@ export default function App() {
       setDeleteTarget(null);
       setSheet(null);
       showToast("حذف شد");
-    } catch {
-      showToast("حذف نشد. دوباره تلاش کنید", "error");
+    } catch (error) {
+      showToast(errorText(error, "حذف نشد. دوباره تلاش کنید"), "error");
     }
   };
-  // TODO(csv): replace these stubs with real CSV export/import (lib/csv.ts) per TASK.md.
+  /** Downloads one CSV for the kind and remembers the export time for the backup reminder. */
   const exportCsv = (kind: Kind) => {
-    void kind;
-    showToast("خروجی CSV هنوز فعال نشده است", "error");
+    const rows = records.filter((record) => record.kind === kind);
+    if (rows.length === 0) {
+      showToast("پرونده‌ای برای خروجی گرفتن وجود ندارد", "error");
+      return;
+    }
+    try {
+      const now = new Date();
+      downloadCsv(csvFilename(kind, now), buildCsv(kind, rows));
+      setExportTimes(recordExport(kind, now));
+      showToast("فایل CSV ساخته شد");
+    } catch {
+      showToast("خروجی گرفته نشد. دوباره تلاش کنید", "error");
+    }
   };
-  const importCsv = (kind: Kind, file: File) => {
-    void kind;
-    void file;
-    showToast("ورود از CSV هنوز فعال نشده است", "error");
+  /** Reads the chosen file and shows a preview; nothing is saved until the user confirms. */
+  const importCsv = async (kind: Kind, file: File) => {
+    if (file.size > 5 * 1024 * 1024) {
+      showToast("فایل خیلی بزرگ است (حداکثر ۵ مگابایت)", "error");
+      return;
+    }
+    try {
+      const text = await file.text();
+      setImportPreview({ plan: planCsvImport(kind, text, records), fileName: file.name });
+    } catch {
+      showToast("فایل خوانده نشد", "error");
+    }
+  };
+  const confirmImport = async () => {
+    if (!importPreview) return;
+    const { plan } = importPreview;
+    try {
+      const result = await importRecords([...plan.toAdd, ...plan.toUpdate]);
+      setImportPreview(null);
+      const done = toPersianDigits(result.added + result.updated);
+      if (result.failed > 0) showToast(`${done} پرونده وارد شد و ${toPersianDigits(result.failed)} مورد انجام نشد`, "error");
+      else showToast(`${done} پرونده وارد شد`);
+    } catch {
+      showToast("ورود اطلاعات انجام نشد. دوباره تلاش کنید", "error");
+    }
+  };
+  /** Moves this browser's old records to the server, then clears them from IndexedDB. */
+  const confirmMigration = async () => {
+    if (!migration) return;
+    const result = await importRecords([...migration.toAdd, ...migration.toUpdate]);
+    setMigration(null);
+    if (result.failed === 0) {
+      await clearLocalFiles(migration.local);
+      showToast(`${toPersianDigits(result.added + result.updated)} پرونده به سرور منتقل شد`);
+    } else {
+      showToast(`${toPersianDigits(result.failed)} پرونده منتقل نشد. دفعه بعد دوباره پیشنهاد می‌شود`, "error");
+    }
+  };
+  const signOut = async () => {
+    try {
+      await onSignOut();
+    } catch {
+      showToast("خروج انجام نشد. اتصال اینترنت را بررسی کنید", "error");
+    }
   };
   return (
     <div className="app-shell" dir="rtl">
-      {storageBlocked && (
-        <div className="storage-warning">
+      {syncError && !loadFailed && (
+        <div className="storage-warning" role="status">
           <Icon name="warning" size={19} />
-          حافظه مرورگر در دسترس نیست. داده‌ها ذخیره نمی‌شوند.
+          ارتباط با سرور برقرار نیست؛ آخرین داده‌های دریافت‌شده نمایش داده می‌شود.
+          <button onClick={() => void refresh()}>تلاش دوباره</button>
         </div>
       )}
       {screen === "settings" ? (
         <SettingsScreen
           records={records}
+          exportTimes={exportTimes}
+          user={user}
+          onSignOut={signOut}
           onClose={() => setScreen(previousScreen)}
           onExport={exportCsv}
           onImport={importCsv}
         />
+      ) : loadFailed ? (
+        <main className="login-page">
+          <ConnectionProblem onRetry={() => void refresh()} />
+        </main>
       ) : (
         <ListScreen
           kind={screen}
           records={records.filter((record) => record.kind === screen)}
           loading={loading}
+          // The server keeps the data and its daily backups, so the weekly CSV reminder is off.
+          backupReminder={null}
+          onDismissReminder={() => undefined}
           onSettings={openSettings}
           onEdit={(record) => setSheet({ kind: screen, record })}
           onDelete={setDeleteTarget}
@@ -1640,6 +1846,45 @@ export default function App() {
           onConfirm={() => confirmDelete(deleteTarget)}
         />
       )}
+      {migration && (
+        <ConfirmDialog
+          title="انتقال پرونده‌های این مرورگر به سرور"
+          body={
+            <div className="import-summary">
+              <div>
+                روی این مرورگر {toPersianDigits(migration.local.length)} پرونده از نسخه‌ی قدیمی برنامه (بدون سرور) ذخیره شده
+                است.
+              </div>
+              <ul>
+                <li>{toPersianDigits(migration.toAdd.length)} پرونده جدید به سرور اضافه می‌شود</li>
+                {migration.toUpdate.length > 0 && (
+                  <li>{toPersianDigits(migration.toUpdate.length)} پرونده جدیدتر از نسخه‌ی سرور است و جایگزین می‌شود</li>
+                )}
+                {migration.skipped > 0 && (
+                  <li>{toPersianDigits(migration.skipped)} پرونده روی سرور هست و تغییری نمی‌کند</li>
+                )}
+              </ul>
+              <div>بعد از انتقال کامل، نسخه‌ی این مرورگر پاک می‌شود. اگر نگرانید، اول از تنظیمات خروجی CSV بگیرید.</div>
+            </div>
+          }
+          confirmLabel="انتقال به سرور"
+          cancelLabel="بعداً"
+          onCancel={() => setMigration(null)}
+          onConfirm={confirmMigration}
+        />
+      )}
+      {importPreview && (
+        <ConfirmDialog
+          title="پیش‌نمایش ورود اطلاعات"
+          body={<ImportSummary plan={importPreview.plan} fileName={importPreview.fileName} />}
+          confirmLabel="ورود اطلاعات"
+          cancelLabel={importPreview.plan.toAdd.length + importPreview.plan.toUpdate.length > 0 ? "انصراف" : "بستن"}
+          onCancel={() => setImportPreview(null)}
+          onConfirm={
+            importPreview.plan.toAdd.length + importPreview.plan.toUpdate.length > 0 ? confirmImport : undefined
+          }
+        />
+      )}
       {toast && (
         <div className={toast.tone === "error" ? "toast error" : "toast"}>
           <Icon name={toast.tone === "error" ? "warning" : "check"} size={19} />
@@ -1648,4 +1893,13 @@ export default function App() {
       )}
     </div>
   );
+}
+
+/** Decides what to show: loading, login, connection error, or the workspace for a signed-in user. */
+export default function App() {
+  const { state, signIn, signOut, retry } = useAuth();
+  if (state.status === "checking") return <BootScreen />;
+  if (state.status === "unreachable") return <ServerUnreachable onRetry={() => void retry()} />;
+  if (state.status === "anonymous") return <LoginScreen onSubmit={signIn} />;
+  return <Workspace user={state.user} onSignOut={signOut} />;
 }

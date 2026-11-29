@@ -4,6 +4,12 @@ export type FileStatus = "active" | "closed";
 export type CloseReason = "contract" | "cancelled" | "unresponsive";
 export type SearchBy = "customer" | "car" | "price" | "date";
 
+/** Author reference sent by the server (null when that user was deleted). */
+export interface UserRef {
+  id: number;
+  displayName: string;
+}
+
 export interface FileRecord {
   id: string;
   kind: Kind;
@@ -38,6 +44,13 @@ export interface FileRecord {
   fileStatus: FileStatus;
   closeReason?: CloseReason;
   commission?: number | null;
+  /** Free-text reason, filled by the expert only when closeReason is "cancelled". */
+  cancelReason?: string;
+  /** Set by the server: increases on every save; sent back on update (optimistic lock). */
+  version?: number;
+  /** Set by the server only. */
+  createdBy?: UserRef | null;
+  updatedBy?: UserRef | null;
 }
 
 /** Editable part of a record: everything except identity and timestamps. */
