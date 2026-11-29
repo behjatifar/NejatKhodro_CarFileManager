@@ -26,7 +26,6 @@ import type {
 type Screen = Kind | "settings";
 type StatusKey =
   | "storyContentCreated"
-  | "formFilled"
   | "transferredToFilesChannel"
   | "purchaseConsultation"
   | "divarAd";
@@ -67,7 +66,6 @@ const KIND_NOUN: Record<Kind, string> = { buyers: "خریدار", sellers: "فر
 
 const TOGGLE_LABELS: Record<StatusKey, string> = {
   storyContentCreated: "تولید محتوای استوری",
-  formFilled: "پرشدن فرم",
   transferredToFilesChannel: "انتقال به کانال فایل‌ها",
   purchaseConsultation: "مشاوره خرید",
   divarAd: "آگهی دیوار",
@@ -75,7 +73,6 @@ const TOGGLE_LABELS: Record<StatusKey, string> = {
 
 const STATUS_ICONS: Record<StatusKey, IconName> = {
   storyContentCreated: "story",
-  formFilled: "form",
   transferredToFilesChannel: "channel",
   purchaseConsultation: "chat",
   divarAd: "wall",
@@ -85,7 +82,6 @@ const FILTERS = [
   "همه",
   "تولید محتوا نشده",
   "انتقال نیافته به کانال",
-  "بدون پیگیری",
   "در حال پیگیری",
   "خاتمه یافته",
 ];
@@ -361,12 +357,10 @@ function FileCard({
   record,
   onEdit,
   onDelete,
-  onFollowUp,
 }: {
   record: FileRecord;
   onEdit: () => void;
   onDelete: () => void;
-  onFollowUp: (delta: number) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const keys = statusKeys(record.kind);
@@ -474,22 +468,6 @@ function FileCard({
           </span>
         )}
       </div>
-      <div className="follow-row">
-        <span>پیگیری</span>
-        <div className="mini-stepper">
-          <button
-            aria-label="کاهش پیگیری"
-            disabled={closed || record.followUps === 0}
-            onClick={() => onFollowUp(-1)}
-          >
-            −
-          </button>
-          <strong>{toPersianDigits(record.followUps)}</strong>
-          <button aria-label="افزایش پیگیری" disabled={closed} onClick={() => onFollowUp(1)}>
-            +
-          </button>
-        </div>
-      </div>
     </article>
   );
 }
@@ -501,7 +479,6 @@ function ListScreen({
   onSettings,
   onEdit,
   onDelete,
-  onFollowUp,
 }: {
   kind: Kind;
   records: FileRecord[];
@@ -509,7 +486,6 @@ function ListScreen({
   onSettings: () => void;
   onEdit: (record: FileRecord) => void;
   onDelete: (record: FileRecord) => void;
-  onFollowUp: (id: string, delta: number) => void;
 }) {
   const [search, setSearch] = useState("");
   const [searchBy, setSearchBy] = useState<SearchBy>("customer");
@@ -594,7 +570,6 @@ function ListScreen({
               record={record}
               onEdit={() => onEdit(record)}
               onDelete={() => onDelete(record)}
-              onFollowUp={(delta) => onFollowUp(record.id, delta)}
             />
           ))}
         {!loading && records.length === 0 && (
@@ -1307,31 +1282,6 @@ function FileSheet({
             </div>
           </section>
           <section className="form-section">
-            <h2>
-              <span>{sectionNumber(5)}</span> پیگیری‌ها
-            </h2>
-            <div className="counter-row">
-              <span>تعداد پیگیری‌ها</span>
-              <div className="large-stepper">
-                <button
-                  type="button"
-                  disabled={form.fileStatus === "closed" || form.followUps === 0}
-                  onClick={() => update("followUps", Math.max(0, form.followUps - 1))}
-                >
-                  −
-                </button>
-                <strong>{toPersianDigits(form.followUps)}</strong>
-                <button
-                  type="button"
-                  disabled={form.fileStatus === "closed"}
-                  onClick={() => update("followUps", form.followUps + 1)}
-                >
-                  +
-                </button>
-              </div>
-            </div>
-          </section>
-          <section className="form-section">
             <label className="field">
               <span>یادداشت پرونده</span>
               <textarea
@@ -1569,9 +1519,6 @@ export default function App() {
   const [deleteTarget, setDeleteTarget] = useState<FileRecord | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  // Always read the latest list from event handlers (avoids stale closures on rapid taps).
-  const recordsRef = useRef(records);
-  recordsRef.current = records;
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), 2500);
@@ -1603,19 +1550,6 @@ export default function App() {
       else await addRecord(createRecord(sheet.kind, cleaned));
       setSheet(null);
       showToast("ذخیره شد");
-    } catch {
-      showToast("ذخیره نشد. دوباره تلاش کنید", "error");
-    }
-  };
-  const changeFollowUps = async (id: string, delta: number) => {
-    const record = recordsRef.current.find((item) => item.id === id);
-    if (!record || record.fileStatus !== "active") return;
-    try {
-      await updateRecord({
-        ...record,
-        followUps: Math.max(0, record.followUps + delta),
-        updatedAt: new Date().toISOString(),
-      });
     } catch {
       showToast("ذخیره نشد. دوباره تلاش کنید", "error");
     }
@@ -1663,7 +1597,6 @@ export default function App() {
           onSettings={openSettings}
           onEdit={(record) => setSheet({ kind: screen, record })}
           onDelete={setDeleteTarget}
-          onFollowUp={changeFollowUps}
         />
       )}
       {screen !== "settings" && (

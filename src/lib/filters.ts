@@ -45,8 +45,8 @@ export function matchesFilter(record: FileRecord, filter: string): boolean {
   if (filter === "همه") return true;
   if (filter === "تولید محتوا نشده") return active && !record.storyContentCreated;
   if (filter === "انتقال نیافته به کانال") return active && !record.transferredToFilesChannel;
-  if (filter === "بدون پیگیری") return active && record.followUps === 0;
-  if (filter === "در حال پیگیری") return active && record.followUps > 0;
+  // The follow-up counter was removed, so "in follow-up" now simply means the file is still open.
+  if (filter === "در حال پیگیری") return active;
   if (filter === "خاتمه یافته") return record.fileStatus === "closed";
   return true;
 }

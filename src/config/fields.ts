@@ -7,14 +7,13 @@ export const KIND_LABELS: Record<Kind, string> = {
 };
 
 export const STATUS_FIELDS: Record<Kind, string[]> = {
-  buyers: ["storyContentCreated", "formFilled", "transferredToFilesChannel", "purchaseConsultation"],
-  sellers: ["storyContentCreated", "formFilled", "transferredToFilesChannel", "divarAd"],
-  vip: ["storyContentCreated", "formFilled", "transferredToFilesChannel", "purchaseConsultation", "divarAd"],
+  buyers: ["storyContentCreated", "transferredToFilesChannel", "purchaseConsultation","divarAd"],
+  sellers: ["storyContentCreated", "transferredToFilesChannel","purchaseConsultation", "divarAd"],
+  vip: ["storyContentCreated", "transferredToFilesChannel", "purchaseConsultation", "divarAd"],
 };
 
 export const STATUS_LABELS: Record<string, string> = {
   storyContentCreated: "استوری",
-  formFilled: "فرم",
   transferredToFilesChannel: "کانال",
   purchaseConsultation: "مشاوره",
   divarAd: "دیوار",

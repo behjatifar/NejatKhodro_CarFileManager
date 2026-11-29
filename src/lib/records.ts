@@ -28,11 +28,9 @@ export const DEFAULT_FORM: FormState = {
   owner: "",
   source: "",
   storyContentCreated: false,
-  formFilled: false,
   transferredToFilesChannel: false,
   purchaseConsultation: false,
   divarAd: false,
-  followUps: 0,
   notes: "",
   fileStatus: "active",
 };
@@ -58,7 +56,7 @@ export function applyForm(record: FileRecord, form: FormState, now: Date = new D
   return { ...record, ...form, updatedAt: now.toISOString() };
 }
 
-/** Fills defaults for rows read from IndexedDB or CSV and clamps the follow-up counter. */
+/** Fills defaults for rows read from IndexedDB or CSV, so old or partial rows never crash the UI. */
 export function normalizeRecord(raw: Partial<FileRecord> & Pick<FileRecord, "id" | "kind">): FileRecord {
   const now = new Date().toISOString();
   const merged: FileRecord = {
@@ -67,5 +65,5 @@ export function normalizeRecord(raw: Partial<FileRecord> & Pick<FileRecord, "id"
     createdAt: raw.createdAt || now,
     updatedAt: raw.updatedAt || raw.createdAt || now,
   };
-  return { ...merged, followUps: Math.max(0, Math.trunc(Number(merged.followUps) || 0)) };
+  return merged;
 }

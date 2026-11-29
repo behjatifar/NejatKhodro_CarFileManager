@@ -6,6 +6,18 @@ The project (React + Vite + TypeScript) came from Figma Make. The UI is approved
 - Package manager is **pnpm** (the project already uses it). The GitHub Actions workflow must use pnpm (`pnpm/action-setup`, `pnpm install --frozen-lockfile`, `pnpm build`) and Node 22 LTS.
 - **Do not upgrade, add or remove dependency versions** as part of this task, except the font package named in step 0. No TypeScript, React, Vite or Tailwind upgrades, and never a pre-release/dev build. Do not create upgrade plans or progress files in the repo.
 
+## Field additions (latest)
+- **City** (`city`, «شهر مشتری»): text field in the customer section of all three forms; shown on the card when set; included in the share text.
+- **Desired color** (`wantedColor`, «رنگ مورد نظر») in the buyer form and in the VIP «خودروی درخواستی» section.
+- **Inspection status** (`وضعیت کارشناسی`) now exists on all three forms: `inspection` for the car being sold (sellers, VIP «خودروی فروشی») and `wantedInspection` for the car being requested (buyers, VIP «خودروی درخواستی»). Both are short free text.
+- These fields must also appear as CSV columns (`city`, `wantedColor`, `wantedInspection`).
+
+## Removed fields (latest)
+- **Follow-up count** (`followUps`, the +/− stepper on the card and in the form) is removed everywhere, and so is the «بدون پیگیری» filter chip.
+- **«پرشدن فرم»** (`formFilled`) toggle is removed everywhere (form, card badges, filters, CSV).
+- The chips are now: «همه», «تولید محتوا نشده», «انتقال نیافته به کانال», «در حال پیگیری», «خاتمه یافته».
+- Old stored rows that still contain these keys must keep loading without errors (extra keys are ignored).
+
 ## Product summary
 Temporary (1-2 months) mobile-first RTL Persian app for a few car experts. Three file kinds: Buyer (`buyers`), Seller (`sellers`), VIP (`vip`). Data lives in the browser (IndexedDB). Hosted on GitHub Pages. No login, no photos. Each expert has their own separate data (no sync); experts exchange files with each other through the copy-text and CSV features.
 
@@ -31,12 +43,15 @@ interface FileRecord {
   updatedAt: string;           // ISO; set on every save
   customer: string;            // required
   phone: string;               // latin digits; if non-empty must match ^09\d{9}$
+  city: string;                // شهر مشتری (all three kinds)
   requestCar: string;          // "brand model" from the car list (buyers, vip)
   wantedYearCalendar: Calendar;
   yearFrom: number | null;
   yearTo: number | null;       // >= yearFrom
   budgetFrom: number | null;   // million toman, integer
   budgetTo: number | null;     // >= budgetFrom
+  wantedColor: string;          // رنگ مورد نظر (buyers, vip)
+  wantedInspection: string;      // وضعیت کارشناسی مورد نظر (buyers, vip)
   saleCar: string;             // "brand model" (sellers, vip)
   saleYearCalendar: Calendar;
   saleYear: number | null;
@@ -48,18 +63,16 @@ interface FileRecord {
   owner: string;               // مسئول فایل (keep '' when empty; never store "ثبت نشده")
   source: string;              // مبدا فایل (same rule)
   storyContentCreated: boolean;
-  formFilled: boolean;
   transferredToFilesChannel: boolean;
   purchaseConsultation: boolean;   // buyers, vip
   divarAd: boolean;                // sellers, vip
-  followUps: number;               // integer >= 0
   notes: string;
   fileStatus: FileStatus;
   closeReason?: CloseReason;       // required when closed
   commission?: number | null;      // million toman; required when closeReason === 'contract'
 }
 ```
-Fields that do not apply to a kind stay at their empty defaults. Which toggles show per kind: buyers → story, form, channel, consultation; sellers → story, form, channel, divar; vip → all five. Define this once in `config/fields.ts` and use it for forms, card badges, CSV and share text.
+Fields that do not apply to a kind stay at their empty defaults. Which toggles show per kind: buyers → story, channel, consultation; sellers → story, channel, divar; vip → story, channel, consultation, divar. Define this once in `config/fields.ts` and use it for forms, card badges, CSV and share text.
 
 IndexedDB: database `car-files-db`, version 1, store `files` (keyPath `id`, index `kind`). Schema changes later require a version bump and a safe migration.
 
@@ -92,8 +105,7 @@ Chips (apply to the current tab only):
 - «همه»: everything
 - «تولید محتوا نشده»: `fileStatus === 'active'` and `!storyContentCreated`
 - «انتقال نیافته به کانال»: active and `!transferredToFilesChannel`
-- «بدون پیگیری»: active and `followUps === 0`
-- «در حال پیگیری»: active and `followUps > 0`
+- «در حال پیگیری»: `fileStatus === 'active'` (the follow-up counter was removed, so this simply means the file is still open)
 - «خاتمه یافته»: `fileStatus === 'closed'`
 
 Newest first (`createdAt` descending).
@@ -105,15 +117,19 @@ Buyer:
 درخواست خرید
 مشتری: {customer}
 تماس: {phone}
+شهر: {city}
 خودرو: {requestCar}
 مدل: از {yearFrom} تا {yearTo} ({شمسی|میلادی})
 بودجه: {formatRange}
+رنگ مورد نظر: {wantedColor}
+وضعیت کارشناسی: {wantedInspection}
 مسئول فایل: {owner}
 
 Seller:
 فروش خودرو
 مشتری: {customer}
 تماس: {phone}
+شهر: {city}
 خودرو: {saleCar}
 مدل: {saleYear} ({شمسی|میلادی})
 کارکرد: {mileage} کیلومتر
@@ -122,11 +138,11 @@ Seller:
 وضعیت کارشناسی: {inspection}
 مسئول فایل: {owner}
 
-VIP: customer and phone once at the top, then the seller block's car lines, a blank line, then the buyer block's car lines, then owner.
+VIP: customer, phone and city once at the top, then the seller block's car lines, a blank line, then the buyer block's car lines, then owner.
 ```
 
 ## Closing
-Keep the existing close sheet. Re-opening («در جریان») clears `closeReason` and `commission`. The follow-up stepper is disabled on closed files (card and form).
+Keep the existing close sheet. Re-opening («در جریان») clears `closeReason` and `commission`. The close reason is asked ONLY when the user picks «خاتمه یافته» (the sheet opens at that moment); it is never shown for open files.
 
 ## CSV (Settings screen)
 - One CSV per kind, columns from the field config: `id`, `kind`, `createdAt`, `updatedAt` plus the fields of that kind. UTF-8 with BOM, Persian headers, booleans «بله»/«خیر», close reason as Persian label, money columns in million toman as latin numbers, escaping for commas/quotes/newlines.

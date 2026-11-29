@@ -31,11 +31,9 @@ export interface FileRecord {
   owner: string;
   source: string;
   storyContentCreated: boolean;
-  formFilled: boolean;
   transferredToFilesChannel: boolean;
   purchaseConsultation: boolean;
   divarAd: boolean;
-  followUps: number;
   notes: string;
   fileStatus: FileStatus;
   closeReason?: CloseReason;
