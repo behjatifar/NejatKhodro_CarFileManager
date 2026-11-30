@@ -26,12 +26,20 @@ func buildHandler(cfg config.Config, database *db.DB, bcryptCost int) (http.Hand
 	})
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		httpx.JSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
-	mux.HandleFunc("POST /api/login", svc.Login)
-	mux.Handle("POST /api/logout", svc.Require(http.HandlerFunc(svc.Logout)))
-	mux.Handle("GET /api/me", svc.Require(http.HandlerFunc(svc.Me)))
+	mux.Handle("/api/health", httpx.ByMethod(map[string]http.Handler{
+		http.MethodGet: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpx.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+		}),
+	}))
+	mux.Handle("/api/login", httpx.ByMethod(map[string]http.Handler{
+		http.MethodPost: http.HandlerFunc(svc.Login),
+	}))
+	mux.Handle("/api/logout", httpx.ByMethod(map[string]http.Handler{
+		http.MethodPost: svc.Require(http.HandlerFunc(svc.Logout)),
+	}))
+	mux.Handle("/api/me", httpx.ByMethod(map[string]http.Handler{
+		http.MethodGet: svc.Require(http.HandlerFunc(svc.Me)),
+	}))
 	(&files.Handler{DB: database}).Register(mux, svc.Require)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusNotFound, "not_found", "مسیر یافت نشد")

@@ -41,10 +41,14 @@ func (h *Handler) now() time.Time {
 
 // Register mounts the four file routes on mux.
 func (h *Handler) Register(mux *http.ServeMux, require func(http.Handler) http.Handler) {
-	mux.Handle("GET /api/files", require(http.HandlerFunc(h.list)))
-	mux.Handle("POST /api/files", require(http.HandlerFunc(h.create)))
-	mux.Handle("PUT /api/files/{id}", require(http.HandlerFunc(h.update)))
-	mux.Handle("DELETE /api/files/{id}", require(http.HandlerFunc(h.remove)))
+	mux.Handle("/api/files", require(httpx.ByMethod(map[string]http.Handler{
+		http.MethodGet:  http.HandlerFunc(h.list),
+		http.MethodPost: http.HandlerFunc(h.create),
+	})))
+	mux.Handle("/api/files/", require(httpx.ByMethod(map[string]http.Handler{
+		http.MethodPut:    http.HandlerFunc(h.update),
+		http.MethodDelete: http.HandlerFunc(h.remove),
+	})))
 }
 
 // render merges `data` with the server-owned fields into the JSON shape the frontend uses.
@@ -193,10 +197,13 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.JSON(w, http.StatusCreated, render(file))
 	}
 }
+func idFromPath(r *http.Request) string {
+	return strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/files/"), "/")
+}
 
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFrom(r.Context())
-	id := r.PathValue("id")
+	id := idFromPath(r)
 
 	var body map[string]json.RawMessage
 	if err := httpx.DecodeJSON(w, r, &body); err != nil || body == nil {
@@ -242,7 +249,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
-	err := h.DB.DeleteFile(r.Context(), r.PathValue("id"))
+	err := h.DB.DeleteFile(r.Context(), idFromPath(r))
 	switch {
 	case errors.Is(err, db.ErrNotFound):
 		httpx.Error(w, http.StatusNotFound, "not_found", "پرونده پیدا نشد")
